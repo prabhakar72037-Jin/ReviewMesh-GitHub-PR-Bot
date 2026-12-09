@@ -34,7 +34,7 @@ _FINDING_SCHEMA_INSTRUCTION = """
 Output ONLY a raw JSON array (no markdown fences, no extra prose).
 Each item MUST be a JSON object with ONLY these exact keys:
 - "file": string (exact repo-relative file path from code_chunks)
-- "line_start": integer >= 1
+- "line_start": integer >= 1 (use the exact `L<num>` prefix shown on the line in `annotated_diff`; NEVER default to the last line of the file)
 - "line_end": integer >= line_start
 - "severity": lowercase string, one of "critical", "high", "medium", "low", "info"
 - "category": short kebab-case slug string (e.g. "sql-injection", "off-by-one", "missing-test")
@@ -116,6 +116,93 @@ def parse_added_diff_lines(_file_path: str, diff_text: str) -> list[tuple[int, s
             if current_line > 0:
                 current_line += 1
     return results
+
+
+def annotate_diff_with_line_numbers(diff_text: str) -> str:
+    """
+    Prefix every added/context line in a unified diff with its exact 1-indexed
+    target line number (``L<num>: + ...``) so LLMs anchor comments accurately.
+    """
+    if not diff_text.strip():
+        return diff_text
+
+    out: list[str] = []
+    current_line = 0
+    for raw_line in diff_text.splitlines():
+        m = _HUNK_RE.match(raw_line)
+        if m:
+            current_line = int(m.group(1))
+            out.append(raw_line)
+            continue
+        if raw_line.startswith(("+++", "---")):
+            out.append(raw_line)
+            continue
+        if raw_line.startswith("+"):
+            ln_tag = f"L{current_line}: " if current_line > 0 else ""
+            out.append(f"{ln_tag}{raw_line}")
+            if current_line > 0:
+                current_line += 1
+        elif raw_line.startswith("-"):
+            out.append(raw_line)
+        else:
+            if current_line > 0:
+                out.append(f"L{current_line}: {raw_line}")
+                current_line += 1
+            else:
+                out.append(raw_line)
+    return "\n".join(out)
+
+
+def build_annotated_user_prompt(
+    request: AgentTaskRequest,
+    *,
+    extra_evidence: list[dict[str, Any]] | None = None,
+) -> str:
+    """Format code chunks with explicit ``L<num>:`` line annotations for LLM prompts."""
+    annotated_chunks: list[dict[str, Any]] = []
+    for chunk in request.code_chunks:
+        if not isinstance(chunk, dict):
+            continue
+        diff_text = str(chunk.get("diff") or "")
+        annotated_chunks.append(
+            {
+                **chunk,
+                "annotated_diff": annotate_diff_with_line_numbers(diff_text),
+            }
+        )
+    payload: dict[str, Any] = {
+        "repository_id": request.repository_id,
+        "pull_request_number": request.pull_request_number,
+        "head_sha": request.head_sha,
+        "code_chunks": annotated_chunks,
+        "context_references": request.context_references,
+    }
+    if extra_evidence:
+        payload["static_analysis_evidence"] = extra_evidence
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def merge_findings(primary: list[Finding], secondary: list[Finding]) -> list[Finding]:
+    """
+    Combine primary (LLM) and secondary (deterministic/MCP) findings without
+    dropping deterministic detections when the LLM misses issues or returns ``[]``.
+    """
+    merged: list[Finding] = list(primary)
+    for candidate in secondary:
+        overlaps = any(
+            existing.file == candidate.file
+            and (
+                (
+                    existing.line_start <= candidate.line_end
+                    and candidate.line_start <= existing.line_end
+                )
+                or existing.category == candidate.category
+            )
+            for existing in merged
+        )
+        if not overlaps:
+            merged.append(candidate)
+    return merged
 
 
 async def read_repo_file_via_mcp(
@@ -288,9 +375,7 @@ def _normalize_llm_finding(item: dict[str, Any], agent: AgentType) -> dict[str, 
     )
     line_end = max(
         line_start,
-        _coerce_line(
-            item.get("line_end") or item.get("end_line"), default=line_start
-        ),
+        _coerce_line(item.get("line_end") or item.get("end_line"), default=line_start),
     )
 
     raw_sev = str(item.get("severity") or "medium").strip().lower()
@@ -316,9 +401,14 @@ def _normalize_llm_finding(item: dict[str, Any], agent: AgentType) -> dict[str, 
         "severity": severity,
         "category": category,
         "confidence": _coerce_confidence(item.get("confidence")),
-        "title": str(item.get("title") or item.get("summary") or "Review finding").strip(),
+        "title": str(
+            item.get("title") or item.get("summary") or "Review finding"
+        ).strip(),
         "explanation": str(
-            item.get("explanation") or item.get("description") or item.get("message") or ""
+            item.get("explanation")
+            or item.get("description")
+            or item.get("message")
+            or ""
         ).strip()
         or "Potential issue detected in diff.",
     }
@@ -345,7 +435,9 @@ def _normalize_llm_finding(item: dict[str, Any], agent: AgentType) -> dict[str, 
 def _extract_json_array(raw_content: str) -> Any:
     text = raw_content.strip()
     if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
+        text = re.sub(
+            r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE
+        ).strip()
     try:
         return json.loads(text)
     except json.JSONDecodeError:

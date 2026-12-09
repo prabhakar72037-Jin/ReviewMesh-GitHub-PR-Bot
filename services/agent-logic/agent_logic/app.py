@@ -13,6 +13,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from shared.agent_runtime import (
     analyze_logic_deterministically,
     extract_repo_metadata,
+    merge_findings,
     optional_llm_analyze,
     read_repo_file_via_mcp,
 )
@@ -77,15 +78,17 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
                 )
 
         prompt = build_user_prompt(request)
+        deterministic_findings = analyze_logic_deterministically(request)
         llm_res = await optional_llm_analyze(
             agent=AgentType.logic,
             system_prompt=SYSTEM_PROMPT,
             user_prompt=prompt,
         )
         if llm_res is not None:
-            findings, tokens_used, cost_usd = llm_res
+            llm_findings, tokens_used, cost_usd = llm_res
+            findings = merge_findings(llm_findings, deterministic_findings)
         else:
-            findings = analyze_logic_deterministically(request)
+            findings = deterministic_findings
             tokens_used = 0
             cost_usd = 0.0
 

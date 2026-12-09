@@ -60,7 +60,7 @@ Orchestrator (LangGraph + AsyncPostgresSaver + XAUTOCLAIM)
 
 2. **Build & start all services** (Alembic migrations run automatically via `migrate` and startup locks):
    ```bash
-   docker build -t reviewmesh-analyzer:dev -f images/analyzer/Dockerfile images/analyzer
+   docker build -t reviewmesh-analyzer:dev -f images/analyzer/Dockerfile .
    docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
    ```
 

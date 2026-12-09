@@ -14,6 +14,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from shared.agent_runtime import (
     analyze_tests_deterministically,
     extract_repo_metadata,
+    merge_findings,
     optional_llm_analyze,
     read_repo_file_via_mcp,
 )
@@ -81,18 +82,20 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
                 has_existing_test_file = content is not None
 
         prompt = build_user_prompt(request)
+        deterministic_findings = analyze_tests_deterministically(
+            request,
+            has_existing_test_file=has_existing_test_file,
+        )
         llm_res = await optional_llm_analyze(
             agent=AgentType.tests,
             system_prompt=SYSTEM_PROMPT,
             user_prompt=prompt,
         )
         if llm_res is not None:
-            findings, tokens_used, cost_usd = llm_res
+            llm_findings, tokens_used, cost_usd = llm_res
+            findings = merge_findings(llm_findings, deterministic_findings)
         else:
-            findings = analyze_tests_deterministically(
-                request,
-                has_existing_test_file=has_existing_test_file,
-            )
+            findings = deterministic_findings
             tokens_used = 0
             cost_usd = 0.0
 

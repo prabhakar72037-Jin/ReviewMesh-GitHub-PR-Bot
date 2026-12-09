@@ -4,8 +4,7 @@ System and user prompt builders for the Test Coverage & Quality Agent.
 
 from __future__ import annotations
 
-import json
-
+from shared.agent_runtime import build_annotated_user_prompt
 from shared.schemas import AgentTaskRequest
 
 SYSTEM_PROMPT = """You are ReviewMesh's Test Coverage & Quality Reviewer Agent.
@@ -16,20 +15,11 @@ Analyze the provided pull-request diff chunks for:
 4. Concrete Test Cases: for every gap identified, propose a specific, runnable test case (setup, input, expected assertion) in `suggested_fix`.
 
 Rules:
-- Only cite file paths and 1-indexed line numbers present in the diff chunks.
+- Only cite file paths and exact 1-indexed `L<num>` line numbers present in `annotated_diff`.
 - Return a JSON array of Finding objects matching the ReviewMesh Finding schema.
 """
 
 
 def build_user_prompt(request: AgentTaskRequest) -> str:
-    """Format the test review code chunks and context references."""
-    return json.dumps(
-        {
-            "repository_id": request.repository_id,
-            "pull_request_number": request.pull_request_number,
-            "head_sha": request.head_sha,
-            "code_chunks": request.code_chunks,
-            "context_references": request.context_references,
-        },
-        separators=(",", ":"),
-    )
+    """Format the test review code chunks with line-number annotations."""
+    return build_annotated_user_prompt(request)

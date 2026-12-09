@@ -87,3 +87,49 @@ async def test_optional_llm_analyze_parses_normalized_cohere_payload(
     assert findings[0].severity == Severity.medium
     assert findings[0].confidence == 0.85
     assert findings[0].category == "missing-test"
+
+
+def test_annotate_diff_with_line_numbers_and_merge_findings() -> None:
+    diff = '@@ -0,0 +10,3 @@\n+x = 1\n+sql = f"SELECT * FROM t WHERE id={x}"\n+y = 2\n'
+    annotated = agent_runtime.annotate_diff_with_line_numbers(diff)
+    assert "L10: +x = 1" in annotated
+    assert 'L11: +sql = f"SELECT * FROM t WHERE id={x}"' in annotated
+    assert "L12: +y = 2" in annotated
+
+    llm_finding = agent_runtime.Finding(
+        agent=AgentType.security,
+        file="app.py",
+        line_start=11,
+        line_end=11,
+        severity=Severity.critical,
+        category="sql-injection",
+        confidence=0.95,
+        title="SQLi",
+        explanation="Parameterized query needed",
+    )
+    det_dup = agent_runtime.Finding(
+        agent=AgentType.security,
+        file="app.py",
+        line_start=11,
+        line_end=11,
+        severity=Severity.high,
+        category="sql-injection",
+        confidence=0.9,
+        title="Dup SQLi",
+        explanation="Dup",
+    )
+    det_new = agent_runtime.Finding(
+        agent=AgentType.security,
+        file="app.py",
+        line_start=20,
+        line_end=20,
+        severity=Severity.high,
+        category="unsafe-yaml",
+        confidence=0.9,
+        title="Unsafe YAML",
+        explanation="Use safe_load",
+    )
+    merged = agent_runtime.merge_findings([llm_finding], [det_dup, det_new])
+    assert len(merged) == 2
+    assert merged[0].title == "SQLi"
+    assert merged[1].category == "unsafe-yaml"

@@ -4,7 +4,6 @@ FastAPI application for the ReviewMesh Security Agent.
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -17,6 +16,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from shared.agent_runtime import (
     analyze_security_deterministically,
     extract_repo_metadata,
+    merge_findings,
     optional_llm_analyze,
 )
 from shared.logging import (
@@ -123,9 +123,8 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
     bind_trace_context(trace_id=request.trace_id, task_id=str(request.task_id))
     try:
         evidence = await _fetch_static_analysis_evidence(request)
-        prompt = build_user_prompt(request)
-        if evidence:
-            prompt = f"{prompt}\n\nStatic analysis evidence:\n{json.dumps(evidence)}"
+        prompt = build_user_prompt(request, extra_evidence=evidence)
+        deterministic_findings = analyze_security_deterministically(request, evidence)
 
         llm_res = await optional_llm_analyze(
             agent=AgentType.security,
@@ -133,9 +132,10 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
             user_prompt=prompt,
         )
         if llm_res is not None:
-            findings, tokens_used, cost_usd = llm_res
+            llm_findings, tokens_used, cost_usd = llm_res
+            findings = merge_findings(llm_findings, deterministic_findings)
         else:
-            findings = analyze_security_deterministically(request, evidence)
+            findings = deterministic_findings
             tokens_used = 0
             cost_usd = 0.0
 
