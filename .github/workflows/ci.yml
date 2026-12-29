@@ -32,8 +32,8 @@ jobs:
           services/agent-logic/agent_logic
           services/agent-security/agent_security
           services/agent-tests/agent_tests
-          services/mcp-analysis/mcp_analysis
-          services/mcp-repo-reader/mcp_repo_reader
+          services/analysis/analysis
+          services/repo-reader/repo_reader
 
   test-and-eval:
     name: Tests (Testcontainers + >=70% Coverage) & Offline Eval
@@ -50,11 +50,11 @@ jobs:
           packages/shared/tests
           services/gateway/tests
           services/orchestrator/tests
-          services/mcp-analysis/tests
+          services/analysis/tests
           --cov=packages/shared
           --cov=services/gateway/gateway
           --cov=services/orchestrator/orchestrator
-          --cov=services/mcp-analysis/mcp_analysis
+          --cov=services/analysis/analysis
           --cov-report=term-missing
           --cov-fail-under=70
       - name: Run offline evaluation smoke test (4 seeded PRs)
@@ -77,10 +77,10 @@ jobs:
             dockerfile: services/agent-security/Dockerfile
           - name: agent-tests
             dockerfile: services/agent-tests/Dockerfile
-          - name: mcp-analysis
-            dockerfile: services/mcp-analysis/Dockerfile
-          - name: mcp-repo-reader
-            dockerfile: services/mcp-repo-reader/Dockerfile
+          - name: analysis
+            dockerfile: services/analysis/Dockerfile
+          - name: repo-reader
+            dockerfile: services/repo-reader/Dockerfile
           - name: analyzer
             dockerfile: images/analyzer/Dockerfile
     steps:

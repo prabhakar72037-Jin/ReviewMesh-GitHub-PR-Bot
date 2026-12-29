@@ -16,7 +16,7 @@ from shared.agent_runtime import (
     extract_repo_metadata,
     merge_findings,
     optional_llm_analyze,
-    read_repo_file_via_mcp,
+    read_repo_file,
 )
 from shared.logging import (
     bind_trace_context,
@@ -73,7 +73,7 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
             first_file = str((request.code_chunks[0] or {}).get("file") or "")
             if first_file:
                 stem = PurePosixPath(first_file).stem
-                content = await read_repo_file_via_mcp(
+                content = await read_repo_file(
                     repo=repo,
                     ref=request.head_sha,
                     path=f"tests/test_{stem}.py",

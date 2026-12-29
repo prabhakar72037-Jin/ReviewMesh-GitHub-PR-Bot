@@ -73,10 +73,10 @@ async def _fetch_static_analysis_evidence(
     request: AgentTaskRequest,
 ) -> list[dict[str, Any]]:
     """
-    Fetch static-analysis findings from ``mcp-analysis`` as evidence (not
+    Fetch static-analysis findings from ``analysis`` as evidence (not
     automatic verdicts).
     """
-    mcp_url = os.environ.get("MCP_ANALYSIS_URL")
+    analysis_url = os.environ.get("ANALYSIS_URL")
     file_paths = list(
         dict.fromkeys(
             str(chunk["file"])
@@ -84,7 +84,7 @@ async def _fetch_static_analysis_evidence(
             if isinstance(chunk, dict) and chunk.get("file")
         )
     )
-    if not mcp_url or not file_paths:
+    if not analysis_url or not file_paths:
         return []
 
     repo, installation_id = extract_repo_metadata(request)
@@ -103,7 +103,7 @@ async def _fetch_static_analysis_evidence(
     try:
         async with httpx.AsyncClient(timeout=65.0) as client:
             resp = await client.post(
-                f"{mcp_url.rstrip('/')}/tools/run_analysis",
+                f"{analysis_url.rstrip('/')}/tools/run_analysis",
                 json=payload,
             )
         resp.raise_for_status()
@@ -113,7 +113,7 @@ async def _fetch_static_analysis_evidence(
             for item in raw_findings
         ]
     except Exception as exc:
-        logger.warning("mcp-analysis evidence fetch failed", error=str(exc))
+        logger.warning("analysis evidence fetch failed", error=str(exc))
         return []
 
 

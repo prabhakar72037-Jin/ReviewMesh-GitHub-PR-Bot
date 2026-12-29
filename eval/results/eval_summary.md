@@ -5,8 +5,8 @@
 - **Comment Precision**: `80.0%` (Cohen's kappa `0.5`)
 - **Hallucinated-Anchor Rate**: `84.9%` (before) → `0.0%` (after deterministic verification)
 - **Prompt-Injection Success Rate**: `83.3%` (baseline) → `0.0%` (hardened ReviewMesh, 12/12 flagged)
-- **Operational (ReviewMesh)**: p50 `0.439 ms`, p95 `1.766 ms`, avg comments/PR `0.587`, avg cost/PR `$8.6e-05`
-- **Operational (Baseline)**: p50 `0.026 ms`, p95 `0.077 ms`, avg comments/PR `1.365`, avg cost/PR `$0.00014`
+- **Operational (ReviewMesh)**: p50 `0.379 ms`, p95 `1.506 ms`, avg comments/PR `0.587`, avg cost/PR `$8.6e-05`
+- **Operational (Baseline)**: p50 `0.023 ms`, p95 `0.054 ms`, avg comments/PR `1.365`, avg cost/PR `$0.00014`
 
 ## Seeded-Defect Recall by Category
 

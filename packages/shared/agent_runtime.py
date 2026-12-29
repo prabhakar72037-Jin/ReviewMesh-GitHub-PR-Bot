@@ -184,7 +184,7 @@ def build_annotated_user_prompt(
 
 def merge_findings(primary: list[Finding], secondary: list[Finding]) -> list[Finding]:
     """
-    Combine primary (LLM) and secondary (deterministic/MCP) findings without
+    Combine primary (LLM) and secondary (deterministic/static-analysis) findings without
     dropping deterministic detections when the LLM misses issues or returns ``[]``.
     """
     merged: list[Finding] = list(primary)
@@ -205,16 +205,16 @@ def merge_findings(primary: list[Finding], secondary: list[Finding]) -> list[Fin
     return merged
 
 
-async def read_repo_file_via_mcp(
+async def read_repo_file(
     *,
     repo: str | None,
     ref: str,
     path: str,
     installation_id: int | None = None,
 ) -> str | None:
-    """Best-effort file read through ``mcp-repo-reader`` if configured."""
-    mcp_url = os.environ.get("MCP_REPO_READER_URL", "").strip()
-    if not mcp_url or not repo:
+    """Best-effort file read through ``repo-reader`` if configured."""
+    reader_url = os.environ.get("REPO_READER_URL", "").strip()
+    if not reader_url or not repo:
         return None
     payload: dict[str, Any] = {"repo": repo, "ref": ref, "path": path}
     if installation_id is not None:
@@ -222,7 +222,7 @@ async def read_repo_file_via_mcp(
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.post(
-                f"{mcp_url.rstrip('/')}/tools/read_file",
+                f"{reader_url.rstrip('/')}/tools/read_file",
                 json=payload,
             )
         if resp.status_code == 404:
@@ -231,7 +231,7 @@ async def read_repo_file_via_mcp(
         content = resp.json().get("content")
         return content if isinstance(content, str) else None
     except Exception as exc:
-        logger.debug("mcp-repo-reader lookup skipped", path=path, error=str(exc))
+        logger.debug("repo-reader lookup skipped", path=path, error=str(exc))
         return None
 
 
@@ -587,7 +587,7 @@ def analyze_security_deterministically(
     evidence: list[dict[str, Any]],
 ) -> list[Finding]:
     """
-    Validate ``mcp-analysis`` static analysis evidence against changed lines and
+    Validate ``analysis`` static analysis evidence against changed lines and
     supplement with deterministic security checks anchored to exact diff lines.
     """
     added_by_file: dict[str, dict[int, str]] = {}
@@ -605,7 +605,7 @@ def analyze_security_deterministically(
     findings: list[Finding] = []
     seen_keys: set[tuple[str, int, str]] = set()
 
-    # 1. Promote verified mcp-analysis static-analysis findings touching changed lines
+    # 1. Promote verified analysis static-analysis findings touching changed lines
     for item in evidence:
         try:
             f = Finding.model_validate(item)

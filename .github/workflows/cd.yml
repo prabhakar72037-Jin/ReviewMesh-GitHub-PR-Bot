@@ -31,10 +31,10 @@ jobs:
             dockerfile: services/agent-security/Dockerfile
           - name: agent-tests
             dockerfile: services/agent-tests/Dockerfile
-          - name: mcp-analysis
-            dockerfile: services/mcp-analysis/Dockerfile
-          - name: mcp-repo-reader
-            dockerfile: services/mcp-repo-reader/Dockerfile
+          - name: analysis
+            dockerfile: services/analysis/Dockerfile
+          - name: repo-reader
+            dockerfile: services/repo-reader/Dockerfile
           - name: analyzer
             dockerfile: images/analyzer/Dockerfile
     steps:

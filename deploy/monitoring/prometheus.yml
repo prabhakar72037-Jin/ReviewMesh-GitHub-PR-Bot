@@ -26,10 +26,10 @@ scrape_configs:
     static_configs:
       - targets: ["agent-tests:8003"]
 
-  - job_name: reviewmesh-mcp-analysis
+  - job_name: reviewmesh-analysis
     static_configs:
-      - targets: ["mcp-analysis:8010"]
+      - targets: ["analysis:8010"]
 
-  - job_name: reviewmesh-mcp-repo-reader
+  - job_name: reviewmesh-repo-reader
     static_configs:
-      - targets: ["mcp-repo-reader:8011"]
+      - targets: ["repo-reader:8011"]

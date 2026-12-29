@@ -1,5 +1,5 @@
 """
-Pydantic schema contracts, MCP tool contracts, and Testcontainers MySQL/Redis
+Pydantic schema contracts, tool service contracts, and Testcontainers MySQL/Redis
 integration tests.
 """
 
@@ -9,9 +9,9 @@ import asyncio
 import sys
 
 import pytest
-from mcp_analysis.app import RunAnalysisRequest, RunAnalysisResponse
-from mcp_repo_reader.app import ReadFileRequest, ReadFileResponse
+from analysis.app import RunAnalysisRequest, RunAnalysisResponse
 from pydantic import ValidationError
+from repo_reader.app import ReadFileRequest, ReadFileResponse
 from shared.schemas import (
     AgentStatus,
     AgentTaskRequest,
@@ -58,7 +58,7 @@ def test_pydantic_schema_contracts() -> None:
     assert resp.task_id == req.task_id
 
 
-def test_mcp_tool_contracts() -> None:
+def test_tool_service_contracts() -> None:
     analysis_req = RunAnalysisRequest(
         analyzers=["semgrep", "bandit"],
         files={"app.py": "print(1)\n"},

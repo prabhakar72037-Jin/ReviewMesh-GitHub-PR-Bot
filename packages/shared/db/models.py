@@ -731,7 +731,7 @@ class Feedback(Base):
 
 class ToolCallLog(Base):
     """
-    Audit log for every MCP tool call made during a review run.
+    Audit log for every tool call made during a review run.
 
     ``argument_hash`` is a SHA-256 of the serialised tool arguments so that
     identical repeated calls can be identified without storing potentially
@@ -760,7 +760,7 @@ class ToolCallLog(Base):
     tool_name: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
-        comment="Name of the MCP tool that was called.",
+        comment="Name of the tool that was called.",
     )
     argument_hash: Mapped[str] = mapped_column(
         String(64),

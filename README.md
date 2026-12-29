@@ -15,7 +15,7 @@
 
 | Guarantee | How ReviewMesh Enforces It |
 |---|---|
-| **No GitHub tokens exposed to LLMs** | An isolated **Repo Reader service** (`services/mcp-repo-reader`) fetches changed files, diffs, and `.reviewmesh.yml` via GitHub App REST endpoints so reviewer agents never touch keys, tokens, or databases. |
+| **No GitHub tokens exposed to LLMs** | An isolated **Repo Reader service** (`services/repo-reader`) fetches changed files, diffs, and `.reviewmesh.yml` via GitHub App REST endpoints so reviewer agents never touch keys, tokens, or databases. |
 | **No untrusted PR code execution** | Static scanners (`semgrep`, `bandit`, `ruff`, `eslint`, `gitleaks`) run inside ephemeral, read-only, zero-network sandboxes (`--network=none`, UID `10001`). |
 | **Zero hallucinated line comments** | A deterministic `unidiff` Aggregator validates every `file` and `line_start..line_end` against the actual PR diff before posting to GitHub. |
 | **Crash-safe & budget-bounded** | Redis Streams (`XAUTOCLAIM` + `reviewmesh:dlq`), MySQL LangGraph checkpoints, per-run token/USD caps, and global/repo kill-switches. |
@@ -88,8 +88,8 @@ flowchart TD
 <details>
 <summary><b>Click to inspect how each service works under the hood</b></summary>
 
-- **Isolated Repo Reader (`services/mcp-repo-reader`)**: Read-only REST boundary (`POST /tools/read_file`) holding the GitHub App private key. Fetches `.reviewmesh.yml`, changed source files, and test files at `head_sha` so LLM agents never see GitHub tokens, secrets, or local clones.
-- **Sandboxed Static Analyzer (`services/mcp-analysis` + `images/analyzer`)**: Fetches target files from the Repo Reader and runs `semgrep`, `bandit`, `ruff`, `eslint`, and `gitleaks` inside an ephemeral, read-only, `--network=none` container (or zero-egress Kubernetes `Job`), returning structured findings as evidence.
+- **Isolated Repo Reader (`services/repo-reader`)**: Read-only REST boundary (`POST /tools/read_file`) holding the GitHub App private key. Fetches `.reviewmesh.yml`, changed source files, and test files at `head_sha` so LLM agents never see GitHub tokens, secrets, or local clones.
+- **Sandboxed Static Analyzer (`services/analysis` + `images/analyzer`)**: Fetches target files from the Repo Reader and runs `semgrep`, `bandit`, `ruff`, `eslint`, and `gitleaks` inside an ephemeral, read-only, `--network=none` container (or zero-egress Kubernetes `Job`), returning structured findings as evidence.
 - **Logic Agent (`services/agent-logic`)**: Detects off-by-one indexing, `None`/null dereferences, resource leaks, bare `except:`, and mutable defaults using line-annotated diffs (`L<num>: + ...`) + deterministic rules + LLM analysis.
 - **Security Agent (`services/agent-security`)**: Combines static-scanner evidence, deterministic security rules (secrets, SQL f-strings, `pickle`, `yaml.load`, `eval`/`exec`, `shell=True`), and LLM AppSec reasoning.
 - **Tests Agent (`services/agent-tests`)**: Checks whether corresponding test files exist via the Repo Reader, flags untested branches/error paths, reviews modified tests for weak assertions/flaky patterns, and suggests runnable unit tests.
@@ -108,8 +108,8 @@ flowchart TD
 | **Agent Logic** | `services/agent-logic` | `8001` | Control flow, edge cases, resource leaks, null-safety |
 | **Agent Security** | `services/agent-security` | `8002` | Vulnerabilities, secrets, unsafe deserialization + scanner evidence |
 | **Agent Tests** | `services/agent-tests` | `8003` | Missing branch coverage, brittle mocks, starter test generation |
-| **Static Analyzer** | `services/mcp-analysis` | `8010` | Ephemeral `--network=none` sandbox for Semgrep/Bandit/Ruff/ESLint/Gitleaks |
-| **Repo Reader** | `services/mcp-repo-reader` | `8011` | Isolated read-only GitHub file reader (holds GitHub App credentials) |
+| **Static Analyzer** | `services/analysis` | `8010` | Ephemeral `--network=none` sandbox for Semgrep/Bandit/Ruff/ESLint/Gitleaks |
+| **Repo Reader** | `services/repo-reader` | `8011` | Isolated read-only GitHub file reader (holds GitHub App credentials) |
 | **Prometheus / Grafana** | `deploy/monitoring` | `9090` / `3002` | Metrics scraping, alert rules, pre-provisioned observability dashboard |
 | **MySQL / Redis** | `deploy/docker-compose.yml` | `3306` / `6379` | Checkpoints, idempotency/audit DB, Redis Streams queue + DLQ |
 
@@ -236,7 +236,7 @@ Evaluated offline across **76 PRs** (32 real permissive OSS PRs, 32 seeded-defec
 
 ```bash
 # Unit, contract, and Testcontainers integration tests
-uv run pytest packages/shared/tests services/gateway/tests services/orchestrator/tests services/mcp-analysis/tests -v
+uv run pytest packages/shared/tests services/gateway/tests services/orchestrator/tests services/analysis/tests -v
 
 # 12 automated acceptance scenarios
 uv run pytest tests/acceptance -v

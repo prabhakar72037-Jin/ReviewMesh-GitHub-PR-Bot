@@ -144,10 +144,10 @@ async def plan_node(state: ReviewGraphState) -> dict[str, Any]:
         }
     repo_reader = (
         HttpRepoReaderClient(
-            settings.mcp_repo_reader_url,
+            settings.repo_reader_url,
             installation_id=state.get("installation_id"),
         )
-        if settings.mcp_repo_reader_url
+        if settings.repo_reader_url
         else None
     )
     changed_files = list((state.get("context") or {}).get("changed_files") or [])

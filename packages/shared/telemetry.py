@@ -8,7 +8,7 @@ Provides:
   - ``instrument_fastapi(app)``: instruments a FastAPI application.
   - ``inject_traceparent(carrier)`` / ``extract_trace_context(carrier)``:
     propagates W3C ``traceparent`` across Redis Streams so one ``trace_id``
-    spans Gateway -> Orchestrator -> Agents -> MCP Servers -> Poster.
+    spans Gateway -> Orchestrator -> Agents -> Isolated Tool Services -> Poster.
 """
 
 from __future__ import annotations

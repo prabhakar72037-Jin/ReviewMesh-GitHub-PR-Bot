@@ -1,5 +1,5 @@
 """
-FastAPI MCP server for sandboxed static analysis (``services/mcp-analysis``).
+FastAPI service for sandboxed static analysis (``services/analysis``).
 
 Exposes ``run_analysis(analyzers, files)`` via ``POST /tools/run_analysis``,
 returning parsed ``shared.schemas.Finding`` objects as evidence (never
@@ -65,14 +65,14 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         json_logs=settings.json_logs,
     )
     configure_otel(settings.service_name)
-    logger.info("mcp-analysis started", backend=settings.sandbox_backend)
+    logger.info("analysis started", backend=settings.sandbox_backend)
     try:
         yield
     finally:
-        logger.info("mcp-analysis stopped")
+        logger.info("analysis stopped")
 
 
-app = FastAPI(title="ReviewMesh MCP Analysis", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="ReviewMesh Static Analysis", version="0.1.0", lifespan=lifespan)
 instrument_fastapi(app)
 
 
@@ -84,12 +84,12 @@ def _get_runner(settings: AnalysisSettings):
 
 @app.get("/healthz", status_code=status.HTTP_200_OK)
 async def healthz() -> dict[str, str]:
-    return {"status": "ok", "service": "mcp-analysis"}
+    return {"status": "ok", "service": "analysis"}
 
 
 @app.get("/readyz", status_code=status.HTTP_200_OK)
 async def readyz() -> dict[str, str]:
-    return {"status": "ready", "service": "mcp-analysis"}
+    return {"status": "ready", "service": "analysis"}
 
 
 @app.get("/metrics", status_code=status.HTTP_200_OK)
@@ -118,7 +118,7 @@ async def run_analysis(
             files=request.files,
             repo=request.repo,
             ref=request.head_sha,
-            mcp_repo_reader_url=settings.mcp_repo_reader_url,
+            repo_reader_url=settings.repo_reader_url,
             installation_id=request.installation_id,
         )
     except ValueError as exc:

@@ -38,34 +38,34 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: mcp-repo-reader
+  name: repo-reader
   labels:
-    app.kubernetes.io/name: mcp-repo-reader
+    app.kubernetes.io/name: repo-reader
     {{- $commonLabels | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: mcp-repo-reader
+    app.kubernetes.io/name: repo-reader
   ports:
     - name: http
-      port: {{ .Values.services.mcpRepoReader.port }}
+      port: {{ .Values.services.repoReader.port }}
       targetPort: http
 
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: mcp-analysis
+  name: analysis
   labels:
-    app.kubernetes.io/name: mcp-analysis
+    app.kubernetes.io/name: analysis
     {{- $commonLabels | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: mcp-analysis
+    app.kubernetes.io/name: analysis
   ports:
     - name: http
-      port: {{ .Values.services.mcpAnalysis.port }}
+      port: {{ .Values.services.analysis.port }}
       targetPort: http
 
 ---

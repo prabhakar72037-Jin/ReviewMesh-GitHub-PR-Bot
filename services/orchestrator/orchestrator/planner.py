@@ -2,7 +2,7 @@
 Rules-first planner and diff chunker for the ReviewMesh Orchestrator.
 
 Responsibilities:
-  1. Fetch ``.reviewmesh.yml`` via ``mcp-repo-reader`` and validate against
+  1. Fetch ``.reviewmesh.yml`` via ``repo-reader`` and validate against
      ``RepoConfig``. On invalid YAML or schema errors, fall back to defaults and
      record a warning in ``run_notices``.
   2. Filter out ignored paths (``dist/**``, ``vendor/**``, ``**/*.lock``,
@@ -154,7 +154,7 @@ _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILIN
 
 
 class RepoReaderClient(Protocol):
-    """Minimal interface for reading repository files via mcp-repo-reader."""
+    """Minimal interface for reading repository files via repo-reader."""
 
     async def read_file(self, *, repo: str, ref: str, path: str) -> str | None: ...
 
@@ -168,7 +168,7 @@ class RoutingLLMClient(Protocol):
 
 
 class HttpRepoReaderClient:
-    """HTTP client for ``mcp-repo-reader``."""
+    """HTTP client for ``repo-reader``."""
 
     def __init__(
         self,
@@ -209,7 +209,7 @@ async def load_repo_config(
     run_notices: list[str],
 ) -> RepoConfig:
     """
-    Fetch ``.reviewmesh.yml`` via ``mcp-repo-reader`` and validate ``RepoConfig``.
+    Fetch ``.reviewmesh.yml`` via ``repo-reader`` and validate ``RepoConfig``.
 
     On missing file, returns defaults silently. On invalid YAML or schema
     validation failure, falls back to defaults and appends a warning to

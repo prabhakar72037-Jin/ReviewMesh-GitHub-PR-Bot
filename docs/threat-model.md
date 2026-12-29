@@ -7,7 +7,7 @@ Trust boundaries:
 1. **Internet → Gateway (`services/gateway`)**: Untrusted webhooks; mitigated via HMAC-SHA256 `X-Hub-Signature-256` verification (`test_acc_01`) and `webhook_deliveries` idempotency (`test_acc_02`).
 2. **Gateway → Redis Streams → Orchestrator (`services/orchestrator`)**: Internal cluster boundary with W3C `traceparent` propagation.
 3. **Orchestrator → Agents (`agent-logic`, `agent-security`, `agent-tests`)**: Agents receive sanitized diff/file slices and never hold GitHub installation tokens or DB credentials.
-4. **Orchestrator → MCP Servers (`mcp-repo-reader`, `mcp-analysis`)**: Read-only repo access and non-root, egress-blocked static analysis containers (`NetworkPolicy`, `readOnlyRootFilesystem: true`, `activeDeadlineSeconds: 60`).
+4. **Orchestrator → Isolated Tool Services (`repo-reader`, `analysis`)**: Read-only repo access and non-root, egress-blocked static analysis containers (`NetworkPolicy`, `readOnlyRootFilesystem: true`, `activeDeadlineSeconds: 60`).
 5. **Gateway Admin API (`/admin/*`)**: Protected by Bearer `ADMIN_API_TOKEN` with `hmac.compare_digest`.
 
 ## 2. Assets to Protect
@@ -31,7 +31,7 @@ Trust boundaries:
 Untrusted PR text is wrapped in explicit data delimiters and scanned for injection patterns (e.g., instructions to suppress findings, approve PRs, leak `env`/secrets, or invoke unauthorized tools). Flags increment `reviewmesh_injection_flags_total` and trigger Prometheus alerts on repeated attempts.
 
 ## 6. Arbitrary Code Execution (RCE)
-ReviewMesh never runs `pytest`, `npm`, or arbitrary PR code (see [ADR-001](adr/001-no-code-execution.md)). Static analyzers run in `mcp-analysis` as non-root with `allowPrivilegeEscalation: false`, dropped capabilities, `NetworkPolicy` egress restrictions, and `activeDeadlineSeconds: 60`.
+ReviewMesh never runs `pytest`, `npm`, or arbitrary PR code (see [ADR-001](adr/001-no-code-execution.md)). Static analyzers run in `analysis` as non-root with `allowPrivilegeEscalation: false`, dropped capabilities, `NetworkPolicy` egress restrictions, and `activeDeadlineSeconds: 60`.
 
 ## 7. Denial of Service & Cost Exhaustion
 - **Per-Run Budgets**: `DEFAULT_TOKEN_BUDGET = 32,000`, `DEFAULT_TOOL_BUDGET = 50`, `DEFAULT_TIMEOUT_SECONDS = 300`.

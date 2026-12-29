@@ -13,12 +13,12 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from analysis.config import AnalysisSettings
+from analysis.sandbox import build_k8s_job_manifest
 from fastapi.testclient import TestClient
 from gateway import app as gateway_app_module
 from gateway.config import GatewaySettings
 from langgraph.checkpoint.memory import MemorySaver
-from mcp_analysis.config import AnalysisSettings
-from mcp_analysis.sandbox import build_k8s_job_manifest
 from orchestrator import graph as graph_module
 from orchestrator.aggregator import aggregate_findings, reconstruct_unified_diff
 from orchestrator.budgets import check_run_budget, record_run_usage_and_check_daily_cap

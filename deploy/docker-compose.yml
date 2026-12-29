@@ -130,7 +130,7 @@ services:
       AGENT_LOGIC_URL: http://agent-logic:8001
       AGENT_SECURITY_URL: http://agent-security:8002
       AGENT_TESTS_URL: http://agent-tests:8003
-      MCP_REPO_READER_URL: http://mcp-repo-reader:8011
+      REPO_READER_URL: http://repo-reader:8011
       LOG_LEVEL: INFO
     volumes:
       - ../keys:/app/keys:ro
@@ -150,7 +150,7 @@ services:
     container_name: reviewmesh-agent-logic
     restart: unless-stopped
     environment:
-      MCP_REPO_READER_URL: http://mcp-repo-reader:8011
+      REPO_READER_URL: http://repo-reader:8011
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
@@ -167,8 +167,8 @@ services:
     container_name: reviewmesh-agent-security
     restart: unless-stopped
     environment:
-      MCP_ANALYSIS_URL: http://mcp-analysis:8010
-      MCP_REPO_READER_URL: http://mcp-repo-reader:8011
+      ANALYSIS_URL: http://analysis:8010
+      REPO_READER_URL: http://repo-reader:8011
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
@@ -185,7 +185,7 @@ services:
     container_name: reviewmesh-agent-tests
     restart: unless-stopped
     environment:
-      MCP_REPO_READER_URL: http://mcp-repo-reader:8011
+      REPO_READER_URL: http://repo-reader:8011
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
@@ -194,31 +194,31 @@ services:
       LLM_OUTPUT_USD_PER_MILLION: ${LLM_OUTPUT_USD_PER_MILLION:-}
       LOG_LEVEL: INFO
 
-  mcp-analysis:
+  analysis:
     build:
       context: ..
-      dockerfile: services/mcp-analysis/Dockerfile
-    image: reviewmesh-mcp-analysis:dev
-    container_name: reviewmesh-mcp-analysis
+      dockerfile: services/analysis/Dockerfile
+    image: reviewmesh-analysis:dev
+    container_name: reviewmesh-analysis
     restart: unless-stopped
     group_add:
       - "0"
     environment:
       SANDBOX_BACKEND: docker
       ANALYZER_IMAGE: reviewmesh-analyzer:dev
-      MCP_REPO_READER_URL: http://mcp-repo-reader:8011
+      REPO_READER_URL: http://repo-reader:8011
       SANDBOX_SHARED_DIR: /sandbox
       LOG_LEVEL: INFO
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - sandbox_data:/sandbox
 
-  mcp-repo-reader:
+  repo-reader:
     build:
       context: ..
-      dockerfile: services/mcp-repo-reader/Dockerfile
-    image: reviewmesh-mcp-repo-reader:dev
-    container_name: reviewmesh-mcp-repo-reader
+      dockerfile: services/repo-reader/Dockerfile
+    image: reviewmesh-repo-reader:dev
+    container_name: reviewmesh-repo-reader
     restart: unless-stopped
     environment:
       GITHUB_APP_ID: ${GITHUB_APP_ID}

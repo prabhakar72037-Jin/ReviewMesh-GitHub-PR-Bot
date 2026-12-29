@@ -2,7 +2,7 @@
 Shared async GitHub App & REST API client for ReviewMesh.
 
 Used by:
-- ``mcp-repo-reader`` to fetch read-only repository files at pinned refs.
+- ``repo-reader`` to fetch read-only repository files at pinned refs.
 - ``orchestrator`` (``fetch_context`` and ``post`` nodes) to fetch PR diffs
   and publish aggregated review comments + summary back to GitHub.
 """

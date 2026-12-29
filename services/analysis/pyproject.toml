@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "reviewmesh-mcp-analysis"
+name = "reviewmesh-analysis"
 version = "0.1.0"
-description = "Sandboxed static analysis MCP server for ReviewMesh"
+description = "Sandboxed static analysis service for ReviewMesh"
 requires-python = ">=3.12"
 dependencies = [
     "reviewmesh-shared",
@@ -27,4 +27,4 @@ dev = [
 reviewmesh-shared = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
-packages = ["mcp_analysis"]
+packages = ["analysis"]

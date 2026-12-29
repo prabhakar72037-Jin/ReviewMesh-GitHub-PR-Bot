@@ -2,7 +2,7 @@
 Pydantic v2 shared schemas / contracts for ReviewMesh.
 
 These models form the stable API surface that all services — Gateway,
-Orchestrator, Agents, MCP servers, Aggregator, Poster, and the Evaluation
+Orchestrator, Agents, isolated tool services, Aggregator, Poster, and the Evaluation
 Harness — depend on.  Do NOT add business logic here; only data shapes and
 validation rules belong in this file.
 
@@ -193,7 +193,7 @@ class AgentTaskRequest(BaseModel):
     tool_budget: int = Field(
         default=DEFAULT_TOOL_BUDGET,
         ge=1,
-        description="Maximum number of MCP tool calls the agent may make.",
+        description="Maximum number of tool calls the agent may make.",
     )
     timeout_seconds: int = Field(
         default=DEFAULT_TIMEOUT_SECONDS,

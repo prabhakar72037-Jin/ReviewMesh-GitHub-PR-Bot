@@ -1,5 +1,5 @@
 """
-FastAPI application for the ReviewMesh Read-Only Repo Reader MCP Server.
+FastAPI application for the ReviewMesh Read-Only Repo Reader Service.
 """
 
 from __future__ import annotations
@@ -48,27 +48,27 @@ class ReadFileResponse(BaseModel):
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    configure_logging("mcp-repo-reader")
-    configure_otel("mcp-repo-reader")
-    logger.info("mcp-repo-reader started")
+    configure_logging("repo-reader")
+    configure_otel("repo-reader")
+    logger.info("repo-reader started")
     try:
         yield
     finally:
-        logger.info("mcp-repo-reader stopped")
+        logger.info("repo-reader stopped")
 
 
-app = FastAPI(title="ReviewMesh MCP Repo Reader", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="ReviewMesh Repo Reader", version="0.1.0", lifespan=lifespan)
 instrument_fastapi(app)
 
 
 @app.get("/healthz", status_code=status.HTTP_200_OK)
 async def healthz() -> dict[str, str]:
-    return {"status": "ok", "service": "mcp-repo-reader"}
+    return {"status": "ok", "service": "repo-reader"}
 
 
 @app.get("/readyz", status_code=status.HTTP_200_OK)
 async def readyz() -> dict[str, str]:
-    return {"status": "ready", "service": "mcp-repo-reader"}
+    return {"status": "ready", "service": "repo-reader"}
 
 
 @app.get("/metrics", status_code=status.HTTP_200_OK)

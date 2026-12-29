@@ -76,7 +76,7 @@ spec:
           port: 443
 
 ---
-# 4. Only orchestrator calls agents, mcp-repo-reader, MySQL, and Redis
+# 4. Only orchestrator calls agents, repo-reader, MySQL, and Redis
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -114,10 +114,10 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: mcp-repo-reader
+              app.kubernetes.io/name: repo-reader
       ports:
         - protocol: TCP
-          port: {{ .Values.services.mcpRepoReader.port }}
+          port: {{ .Values.services.repoReader.port }}
     - ports:
         - protocol: TCP
           port: {{ .Values.networkPolicies.mysqlPort }}
@@ -150,11 +150,11 @@ spec:
               app.kubernetes.io/name: orchestrator
 
 ---
-# 6. Only agent-security calls mcp-analysis
+# 6. Only agent-security calls analysis
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: agent-security-to-mcp-analysis
+  name: agent-security-to-analysis
   labels:
     {{- $commonLabels | nindent 4 }}
 spec:
@@ -167,22 +167,22 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: mcp-analysis
+              app.kubernetes.io/name: analysis
       ports:
         - protocol: TCP
-          port: {{ .Values.services.mcpAnalysis.port }}
+          port: {{ .Values.services.analysis.port }}
 
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: mcp-analysis-policy
+  name: analysis-policy
   labels:
     {{- $commonLabels | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: mcp-analysis
+      app.kubernetes.io/name: analysis
   policyTypes:
     - Ingress
     - Egress
@@ -193,15 +193,15 @@ spec:
               app.kubernetes.io/name: agent-security
       ports:
         - protocol: TCP
-          port: {{ .Values.services.mcpAnalysis.port }}
+          port: {{ .Values.services.analysis.port }}
   egress:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: mcp-repo-reader
+              app.kubernetes.io/name: repo-reader
       ports:
         - protocol: TCP
-          port: {{ .Values.services.mcpRepoReader.port }}
+          port: {{ .Values.services.repoReader.port }}
     - ports:
         - protocol: TCP
           port: 443
@@ -209,17 +209,17 @@ spec:
           port: 6443
 
 ---
-# 7. mcp-repo-reader accepts Ingress only from orchestrator and mcp-analysis
+# 7. repo-reader accepts Ingress only from orchestrator and analysis
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: mcp-repo-reader-policy
+  name: repo-reader-policy
   labels:
     {{- $commonLabels | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: mcp-repo-reader
+      app.kubernetes.io/name: repo-reader
   policyTypes:
     - Ingress
     - Egress
@@ -230,10 +230,10 @@ spec:
               app.kubernetes.io/name: orchestrator
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: mcp-analysis
+              app.kubernetes.io/name: analysis
       ports:
         - protocol: TCP
-          port: {{ .Values.services.mcpRepoReader.port }}
+          port: {{ .Values.services.repoReader.port }}
   egress:
     - ports:
         - protocol: TCP

@@ -80,9 +80,9 @@ class OrchestratorSettings(BaseSettings):
         description="Maximum failures before moving a message to reviewmesh:dlq.",
     )
 
-    mcp_repo_reader_url: str | None = Field(
+    repo_reader_url: str | None = Field(
         default=None,
-        description="Base URL for the mcp-repo-reader service.",
+        description="Base URL for the repo-reader service.",
     )
     planner_max_files: int = Field(
         default=30,

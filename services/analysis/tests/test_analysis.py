@@ -1,15 +1,15 @@
-"""Unit tests for the ReviewMesh Sandboxed Analysis MCP Server."""
+"""Unit tests for the ReviewMesh Sandboxed Static Analysis Service."""
 
 from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
 import pytest
+from analysis import app as analysis_app_module
+from analysis.config import AnalysisSettings
+from analysis.parsers import parse_analyzer_outputs
+from analysis.sandbox import build_k8s_job_manifest, sanitize_rel_path
 from fastapi.testclient import TestClient
-from mcp_analysis import app as mcp_app_module
-from mcp_analysis.config import AnalysisSettings
-from mcp_analysis.parsers import parse_analyzer_outputs
-from mcp_analysis.sandbox import build_k8s_job_manifest, sanitize_rel_path
 from shared.schemas import AgentType, Severity
 
 
@@ -153,9 +153,9 @@ def test_run_analysis_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
             }
         }
     )
-    monkeypatch.setattr(mcp_app_module, "_get_runner", lambda _settings: fake_runner)
+    monkeypatch.setattr(analysis_app_module, "_get_runner", lambda _settings: fake_runner)
 
-    with TestClient(mcp_app_module.app) as client:
+    with TestClient(analysis_app_module.app) as client:
         assert client.get("/healthz").status_code == 200
         resp = client.post(
             "/tools/run_analysis",

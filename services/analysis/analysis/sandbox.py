@@ -46,7 +46,7 @@ async def fetch_target_files(
     files: list[str] | dict[str, str],
     repo: str | None,
     ref: str | None,
-    mcp_repo_reader_url: str | None,
+    repo_reader_url: str | None,
     installation_id: int | None = None,
 ) -> dict[str, str]:
     """
@@ -54,19 +54,19 @@ async def fetch_target_files(
 
     If ``files`` is already a ``{path: content}`` mapping, paths are sanitized
     and returned directly. If ``files`` is a list of paths, each file is fetched
-    via ``mcp-repo-reader``.
+    via ``repo-reader``.
     """
     if isinstance(files, dict):
         return {sanitize_rel_path(k): v for k, v in files.items()}
 
     if not files:
         return {}
-    if not mcp_repo_reader_url or not repo or not ref:
+    if not repo_reader_url or not repo or not ref:
         raise ValueError(
-            "mcp_repo_reader_url, repo, and ref are required when files are passed as path list"
+            "repo_reader_url, repo, and ref are required when files are passed as path list"
         )
 
-    base_url = mcp_repo_reader_url.rstrip("/")
+    base_url = repo_reader_url.rstrip("/")
     collected: dict[str, str] = {}
     async with httpx.AsyncClient(timeout=10.0) as client:
         for raw_path in files:

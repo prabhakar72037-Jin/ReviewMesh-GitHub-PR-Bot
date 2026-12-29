@@ -126,8 +126,8 @@ spec:
               value: http://agent-security:{{ .Values.services.agentSecurity.port }}
             - name: AGENT_TESTS_URL
               value: http://agent-tests:{{ .Values.services.agentTests.port }}
-            - name: MCP_REPO_READER_URL
-              value: http://mcp-repo-reader:{{ .Values.services.mcpRepoReader.port }}
+            - name: REPO_READER_URL
+              value: http://repo-reader:{{ .Values.services.repoReader.port }}
           livenessProbe:
             exec:
               command: ["python", "-c", "import os; os.kill(1, 0)"]
@@ -147,24 +147,24 @@ spec:
 
 ---
 # ===========================================================================
-# 3. MCP Repo Reader
+# 3. Repo Reader
 # ===========================================================================
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: mcp-repo-reader
+  name: repo-reader
   labels:
-    app.kubernetes.io/name: mcp-repo-reader
+    app.kubernetes.io/name: repo-reader
     {{- $commonLabels | nindent 4 }}
 spec:
-  replicas: {{ .Values.services.mcpRepoReader.replicas }}
+  replicas: {{ .Values.services.repoReader.replicas }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: mcp-repo-reader
+      app.kubernetes.io/name: repo-reader
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: mcp-repo-reader
+        app.kubernetes.io/name: repo-reader
         {{- $commonLabels | nindent 8 }}
     spec:
       securityContext:
@@ -174,12 +174,12 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: mcp-repo-reader
-          image: {{ printf "%s/%s:%s" .Values.imageRegistry .Values.services.mcpRepoReader.repository $imageTag }}
+        - name: repo-reader
+          image: {{ printf "%s/%s:%s" .Values.imageRegistry .Values.services.repoReader.repository $imageTag }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           ports:
             - name: http
-              containerPort: {{ .Values.services.mcpRepoReader.port }}
+              containerPort: {{ .Values.services.repoReader.port }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -197,31 +197,31 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
-            {{- toYaml .Values.services.mcpRepoReader.resources | nindent 12 }}
+            {{- toYaml .Values.services.repoReader.resources | nindent 12 }}
 
 ---
 # ===========================================================================
-# 4. MCP Analysis
+# 4. Static Analysis
 # ===========================================================================
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: mcp-analysis
+  name: analysis
   labels:
-    app.kubernetes.io/name: mcp-analysis
+    app.kubernetes.io/name: analysis
     {{- $commonLabels | nindent 4 }}
 spec:
-  replicas: {{ .Values.services.mcpAnalysis.replicas }}
+  replicas: {{ .Values.services.analysis.replicas }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: mcp-analysis
+      app.kubernetes.io/name: analysis
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: mcp-analysis
+        app.kubernetes.io/name: analysis
         {{- $commonLabels | nindent 8 }}
     spec:
-      serviceAccountName: mcp-analysis
+      serviceAccountName: analysis
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -229,12 +229,12 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: mcp-analysis
-          image: {{ printf "%s/%s:%s" .Values.imageRegistry .Values.services.mcpAnalysis.repository $imageTag }}
+        - name: analysis
+          image: {{ printf "%s/%s:%s" .Values.imageRegistry .Values.services.analysis.repository $imageTag }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           ports:
             - name: http
-              containerPort: {{ .Values.services.mcpAnalysis.port }}
+              containerPort: {{ .Values.services.analysis.port }}
           env:
             - name: SANDBOX_BACKEND
               value: kubernetes
@@ -248,8 +248,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-            - name: MCP_REPO_READER_URL
-              value: http://mcp-repo-reader:{{ .Values.services.mcpRepoReader.port }}
+            - name: REPO_READER_URL
+              value: http://repo-reader:{{ .Values.services.repoReader.port }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -267,7 +267,7 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
-            {{- toYaml .Values.services.mcpAnalysis.resources | nindent 12 }}
+            {{- toYaml .Values.services.analysis.resources | nindent 12 }}
 
 ---
 # ===========================================================================
@@ -359,8 +359,8 @@ spec:
             - name: http
               containerPort: {{ .Values.services.agentSecurity.port }}
           env:
-            - name: MCP_ANALYSIS_URL
-              value: http://mcp-analysis:{{ .Values.services.mcpAnalysis.port }}
+            - name: ANALYSIS_URL
+              value: http://analysis:{{ .Values.services.analysis.port }}
           livenessProbe:
             httpGet:
               path: /healthz

@@ -1,5 +1,5 @@
 """
-Configuration for the ReviewMesh Sandboxed Analysis MCP Server.
+Configuration for the ReviewMesh Sandboxed Static Analysis Service.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class AnalysisSettings(BaseSettings):
-    """Runtime settings for mcp-analysis."""
+    """Runtime settings for analysis."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -20,7 +20,7 @@ class AnalysisSettings(BaseSettings):
         extra="ignore",
     )
 
-    service_name: str = Field(default="mcp-analysis")
+    service_name: str = Field(default="analysis")
     log_level: str = Field(default="INFO")
     json_logs: bool = Field(default=True)
 
@@ -32,9 +32,9 @@ class AnalysisSettings(BaseSettings):
         default="reviewmesh-analyzer:dev",
         description="Offline analyzer container image.",
     )
-    mcp_repo_reader_url: str | None = Field(
+    repo_reader_url: str | None = Field(
         default=None,
-        description="Base URL for mcp-repo-reader used to fetch target files.",
+        description="Base URL for repo-reader used to fetch target files.",
     )
     sandbox_timeout_seconds: int = Field(
         default=60,

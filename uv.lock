@@ -12,10 +12,10 @@ members = [
     "reviewmesh-agent-logic",
     "reviewmesh-agent-security",
     "reviewmesh-agent-tests",
+    "reviewmesh-analysis",
     "reviewmesh-gateway",
-    "reviewmesh-mcp-analysis",
-    "reviewmesh-mcp-repo-reader",
     "reviewmesh-orchestrator",
+    "reviewmesh-repo-reader",
     "reviewmesh-shared",
 ]
 
@@ -2962,6 +2962,43 @@ requires-dist = [
 ]
 
 [[package]]
+name = "reviewmesh-analysis"
+version = "0.1.0"
+source = { editable = "services/analysis" }
+dependencies = [
+    { name = "docker" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "kubernetes" },
+    { name = "pydantic-settings" },
+    { name = "reviewmesh-shared" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "docker", specifier = ">=7.1" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "kubernetes", specifier = ">=31.0" },
+    { name = "pydantic-settings", specifier = ">=2.6" },
+    { name = "reviewmesh-shared", editable = "packages/shared" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+]
+
+[[package]]
 name = "reviewmesh-gateway"
 version = "0.1.0"
 source = { editable = "services/gateway" }
@@ -2998,64 +3035,6 @@ dev = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
-]
-
-[[package]]
-name = "reviewmesh-mcp-analysis"
-version = "0.1.0"
-source = { editable = "services/mcp-analysis" }
-dependencies = [
-    { name = "docker" },
-    { name = "fastapi" },
-    { name = "httpx" },
-    { name = "kubernetes" },
-    { name = "pydantic-settings" },
-    { name = "reviewmesh-shared" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "docker", specifier = ">=7.1" },
-    { name = "fastapi", specifier = ">=0.115" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "kubernetes", specifier = ">=31.0" },
-    { name = "pydantic-settings", specifier = ">=2.6" },
-    { name = "reviewmesh-shared", editable = "packages/shared" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8.0" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-]
-
-[[package]]
-name = "reviewmesh-mcp-repo-reader"
-version = "0.1.0"
-source = { editable = "services/mcp-repo-reader" }
-dependencies = [
-    { name = "fastapi" },
-    { name = "httpx" },
-    { name = "pydantic-settings" },
-    { name = "reviewmesh-shared" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", specifier = ">=0.115" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "pydantic-settings", specifier = ">=2.6" },
-    { name = "reviewmesh-shared", editable = "packages/shared" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
 [[package]]
@@ -3097,6 +3076,27 @@ dev = [
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+]
+
+[[package]]
+name = "reviewmesh-repo-reader"
+version = "0.1.0"
+source = { editable = "services/repo-reader" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "pydantic-settings" },
+    { name = "reviewmesh-shared" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "pydantic-settings", specifier = ">=2.6" },
+    { name = "reviewmesh-shared", editable = "packages/shared" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
 [[package]]

@@ -74,9 +74,9 @@ services:
         cpu: 500m
         memory: 512Mi
 
-  mcpAnalysis:
+  analysis:
     replicas: 1
-    repository: reviewmesh-mcp-analysis
+    repository: reviewmesh-analysis
     port: 8010
     resources:
       requests:
@@ -86,9 +86,9 @@ services:
         cpu: 500m
         memory: 512Mi
 
-  mcpRepoReader:
+  repoReader:
     replicas: 1
-    repository: reviewmesh-mcp-repo-reader
+    repository: reviewmesh-repo-reader
     port: 8011
     resources:
       requests:

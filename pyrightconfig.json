@@ -9,8 +9,8 @@
     "services/agent-logic",
     "services/agent-security",
     "services/agent-tests",
-    "services/mcp-analysis",
-    "services/mcp-repo-reader"
+    "services/analysis",
+    "services/repo-reader"
   ],
   "executionEnvironments": [
     {
@@ -22,8 +22,8 @@
         "services/agent-logic",
         "services/agent-security",
         "services/agent-tests",
-        "services/mcp-analysis",
-        "services/mcp-repo-reader"
+        "services/analysis",
+        "services/repo-reader"
       ]
     }
   ]
