@@ -201,6 +201,27 @@ async def test_testcontainers_mysql_and_redis_integration() -> None:
             restored = await saver.aget(config)
             assert restored is not None and restored["id"] == checkpoint["id"]
 
+        from typing import TypedDict
+
+        from langgraph.graph import END, START, StateGraph
+
+        class ProbeState(TypedDict):
+            value: str
+
+        builder = StateGraph(ProbeState)
+        builder.add_node("change", lambda state: {"value": "saved"})
+        builder.add_edge(START, "change")
+        builder.add_edge("change", END)
+        graph_config = {"configurable": {"thread_id": "binary-checkpoint-probe"}}
+        async with mysql_checkpointer(engine) as saver:
+            graph = builder.compile(checkpointer=saver)
+            result = await graph.ainvoke({"value": "original"}, config=graph_config)
+            assert result["value"] == "saved"
+        async with mysql_checkpointer(engine) as saver:
+            graph = builder.compile(checkpointer=saver)
+            state = await graph.aget_state(graph_config)
+            assert state.values["value"] == "saved"
+
         redis_host = rc.get_container_host_ip()
         redis_port = rc.get_exposed_port(6379)
         redis_client = Redis.from_url(f"redis://{redis_host}:{redis_port}/0")

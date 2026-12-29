@@ -12,7 +12,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0,<2.1.0",
     "alembic>=1.13",
     "aiomysql>=0.2",
-    "PyMySQL[rsa]>=1.1",
+    "PyMySQL[rsa]>=1.1,<1.2",
     "structlog>=24.1",
     "python-dotenv>=1.0",
     "uuid6>=2024.1",
@@ -45,3 +45,4 @@ shared = ["*.py"]
 
 [tool.setuptools.package-dir]
 shared = "."
+
