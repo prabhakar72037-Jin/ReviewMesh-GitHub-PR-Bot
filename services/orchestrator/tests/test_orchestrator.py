@@ -11,13 +11,13 @@ from langgraph.checkpoint.memory import MemorySaver
 from orchestrator.config import OrchestratorSettings
 from orchestrator.consumer import claim_stale_messages, process_message
 from orchestrator.graph import build_review_graph, fan_out_reviewers_node
-from orchestrator.recovery import run_or_resume_workflow, to_psycopg_conn_string
+from orchestrator.recovery import run_or_resume_workflow
 from shared.schemas import RunStatus
 
 
 def _settings() -> OrchestratorSettings:
     return OrchestratorSettings(
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         consumer_name="test-worker-1",
         max_retries=3,
@@ -38,15 +38,8 @@ def _sample_job() -> dict:
     }
 
 
-def test_to_psycopg_conn_string_with_schema() -> None:
-    dsn = to_psycopg_conn_string(
-        "postgresql+psycopg://u:p@localhost:5432/db", schema="langgraph"
-    )
-    assert dsn.startswith("postgresql://u:p@localhost:5432/db?")
-    assert "search_path%3Dlanggraph%2Cpublic" in dsn
-
-
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_workflow")
 async def test_graph_runs_all_five_nodes_end_to_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -95,6 +88,7 @@ async def test_graph_runs_all_five_nodes_end_to_end(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_workflow")
 async def test_crash_recovery_resumes_from_last_completed_node() -> None:
     saver = MemorySaver()
     run_id = uuid4()
@@ -172,6 +166,7 @@ async def test_crash_recovery_resumes_from_last_completed_node() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_lock", "offline_workflow")
 async def test_xautoclaim_reclaims_and_acknowledges_stale_message() -> None:
     saver = MemorySaver()
     graph = build_review_graph(checkpointer=saver)
@@ -209,6 +204,7 @@ async def test_xautoclaim_reclaims_and_acknowledges_stale_message() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_lock")
 async def test_moves_message_to_dlq_after_three_failures() -> None:
     settings = _settings()
     run_id = uuid4()
@@ -358,6 +354,7 @@ async def test_get_or_create_review_run_registers_installation_and_repo(
     scalar_result.scalar_one_or_none.return_value = None
     mock_session = AsyncMock()
     mock_session.execute = AsyncMock(return_value=scalar_result)
+    mock_session.get = AsyncMock(return_value=None)
     mock_session.add = MagicMock()
     mock_session.flush = AsyncMock()
 
@@ -385,9 +382,13 @@ async def test_fetch_context_and_post_wire_github_client(
     class _FakeGitHubClient:
         is_configured = True
 
+        async def pull_refs(self, repo, pr_number, installation_id):
+            return "b" * 40, "a" * 40
+
         async def get_pull_request_files(
-            self, *, repo: str, pr_number: int, installation_id=None
+            self, *, repo: str, pr_number: int, base_sha, head_sha, installation_id=None
         ):
+            assert head_sha == "a" * 40 and base_sha == "b" * 40
             assert repo == "acme/api"
             assert pr_number == 42
             assert installation_id == 100
@@ -406,6 +407,7 @@ async def test_fetch_context_and_post_wire_github_client(
 
     monkeypatch.setattr(graph_module, "get_github_client", lambda: _FakeGitHubClient())
 
+    monkeypatch.setattr(graph_module, "persist_publication", AsyncMock())
     fetched = await graph_module.fetch_context_node(
         {
             "run_id": str(uuid4()),
@@ -442,3 +444,23 @@ async def test_fetch_context_and_post_wire_github_client(
     )
     assert posted["posted_comment_ids"] == [1001]
     assert posted["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_publish_failure_reaches_retry_handler(monkeypatch):
+    from orchestrator import graph
+
+    github = MagicMock()
+    github.create_pull_request_review = AsyncMock(
+        side_effect=TimeoutError("ambiguous publish")
+    )
+    monkeypatch.setattr(graph, "get_github_client", lambda: github)
+    with pytest.raises(TimeoutError, match="ambiguous publish"):
+        await graph.post_node(
+            {
+                "run_id": str(uuid4()),
+                "repo": "example/project",
+                "pr_number": 1,
+                "head_sha": "a" * 40,
+            }
+        )

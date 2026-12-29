@@ -17,7 +17,7 @@ from shared.schemas import AgentStatus, AgentTaskResponse, AgentType, Finding, S
 
 def _settings(**overrides) -> OrchestratorSettings:
     return OrchestratorSettings(
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         json_logs=False,
         **overrides,
@@ -65,6 +65,7 @@ async def test_daily_repo_budget_pauses_repo_automatically() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_workflow")
 async def test_m2_exit_gate_multi_file_pr_with_bad_anchor_and_0001_budget_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

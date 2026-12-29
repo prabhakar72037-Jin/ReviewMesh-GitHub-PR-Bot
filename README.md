@@ -1,6 +1,6 @@
 # ReviewMesh
 
-**Event-driven, multi-agent GitHub Pull Request review platform** built with FastAPI, LangGraph, PostgreSQL, Redis Streams, isolated tool services, OpenTelemetry, Prometheus/Grafana, and Kubernetes (Helm + KEDA).
+**Event-driven, multi-agent GitHub Pull Request review platform** built with FastAPI, LangGraph, MySQL, Redis Streams, isolated tool services, OpenTelemetry, Prometheus/Grafana, and Kubernetes (Helm + KEDA).
 
 > **Zero untrusted code execution · Zero leaked credentials to LLMs · Zero hallucinated line anchors**
 
@@ -18,7 +18,7 @@
 | **No GitHub tokens exposed to LLMs** | An isolated **Repo Reader service** (`services/mcp-repo-reader`) fetches changed files, diffs, and `.reviewmesh.yml` via GitHub App REST endpoints so reviewer agents never touch keys, tokens, or databases. |
 | **No untrusted PR code execution** | Static scanners (`semgrep`, `bandit`, `ruff`, `eslint`, `gitleaks`) run inside ephemeral, read-only, zero-network sandboxes (`--network=none`, UID `10001`). |
 | **Zero hallucinated line comments** | A deterministic `unidiff` Aggregator validates every `file` and `line_start..line_end` against the actual PR diff before posting to GitHub. |
-| **Crash-safe & budget-bounded** | Redis Streams (`XAUTOCLAIM` + `reviewmesh:dlq`), PostgreSQL LangGraph checkpoints, per-run token/USD caps, and global/repo kill-switches. |
+| **Crash-safe & budget-bounded** | Redis Streams (`XAUTOCLAIM` + `reviewmesh:dlq`), MySQL LangGraph checkpoints, per-run token/USD caps, and global/repo kill-switches. |
 
 ---
 
@@ -28,10 +28,10 @@
 GitHub Webhook (HMAC-SHA256)
    │
    ▼
-Gateway (FastAPI) ──► PostgreSQL (idempotency, installs/repos, review_runs, findings)
+Gateway (FastAPI) ──► MySQL (idempotency, installs/repos, review_runs, findings)
    │
    ▼ Redis Streams (reviewmesh:jobs + W3C traceparent + reviewmesh:dlq)
-Orchestrator (LangGraph + AsyncPostgresSaver + XAUTOCLAIM)
+Orchestrator (LangGraph + AIOMySQLSaver + XAUTOCLAIM)
    ├── fetch_context ──► GitHub App REST API (PR changed files & unified diffs)
    ├── plan          ──► Isolated Repo Reader (.reviewmesh.yml, rules-first routing)
    ├── fan_out       ──► agent-logic     (off-by-one, leaks, null checks)
@@ -47,10 +47,10 @@ Orchestrator (LangGraph + AsyncPostgresSaver + XAUTOCLAIM)
 ```mermaid
 flowchart TD
     GH["GitHub Pull Request Event"] -->|HTTPS POST + HMAC-SHA256| GW["Gateway (FastAPI :8000)"]
-    GW -->|Idempotency + Audit| PG[("PostgreSQL :5432")]
+    GW -->|Idempotency + Audit| DB[("MySQL :3306")]
     GW -->|XADD + traceparent| RS[("Redis Streams :6379<br/>reviewmesh:jobs / reviewmesh:dlq")]
     RS -->|XREADGROUP / XAUTOCLAIM| ORC["Orchestrator (LangGraph Worker)"]
-    ORC -->|State Checkpoints| PG
+    ORC -->|State Checkpoints| DB
 
     subgraph Graph["LangGraph Pipeline"]
         FC["1. fetch_context<br/>GitHub PR Files & Diff"] --> PL["2. plan<br/>Config, Risk & Budgets"]
@@ -78,8 +78,8 @@ flowchart TD
 
 ## How a PR Review Runs (Step-by-Step)
 
-1. **Webhook Ingestion (`services/gateway`)**: Verifies `X-Hub-Signature-256`, ignores bots/drafts, checks Postgres `webhook_deliveries` for duplicate deliveries, auto-registers installations/repositories, and pushes a trace-linked job onto Redis Stream `reviewmesh:jobs`.
-2. **Job Consumption & Recovery (`services/orchestrator`)**: Pulls jobs via `XREADGROUP` (with background `XAUTOCLAIM` recovery and `reviewmesh:dlq` after max retries) and creates/resumes a Postgres-checkpointed LangGraph thread keyed by `run_id`.
+1. **Webhook Ingestion (`services/gateway`)**: Verifies `X-Hub-Signature-256`, ignores bots/drafts, checks MySQL `webhook_deliveries` for duplicate deliveries, auto-registers installations/repositories, and pushes a trace-linked job onto Redis Stream `reviewmesh:jobs`.
+2. **Job Consumption & Recovery (`services/orchestrator`)**: Pulls jobs via `XREADGROUP` (with background `XAUTOCLAIM` recovery and `reviewmesh:dlq` after max retries) and creates/resumes a MySQL-checkpointed LangGraph thread keyed by `run_id`.
 3. **Context & Rules-First Planning (`fetch_context` → `plan`)**: Fetches changed PR files/diffs via GitHub App REST, reads `.reviewmesh.yml` via the **Isolated Repo Reader**, skips docs-only PRs, prioritizes high-risk files, chunks diffs by token budget, and allocates per-agent budgets.
 4. **Parallel Specialized Review (`fan_out_reviewers`)**: Calls `agent-logic`, `agent-security`, and `agent-tests` concurrently with timeouts and `AgentTask` persistence.
 5. **Deterministic Aggregation (`aggregate`)**: Verifies every finding's file path and line numbers against the unified diff (`unidiff`), drops/demotes hallucinated anchors, deduplicates overlapping windows, filters below `min_severity`, and caps inline comments.
@@ -111,7 +111,7 @@ flowchart TD
 | **Static Analyzer** | `services/mcp-analysis` | `8010` | Ephemeral `--network=none` sandbox for Semgrep/Bandit/Ruff/ESLint/Gitleaks |
 | **Repo Reader** | `services/mcp-repo-reader` | `8011` | Isolated read-only GitHub file reader (holds GitHub App credentials) |
 | **Prometheus / Grafana** | `deploy/monitoring` | `9090` / `3002` | Metrics scraping, alert rules, pre-provisioned observability dashboard |
-| **Postgres / Redis** | `deploy/docker-compose.yml` | `5432` / `6379` | Checkpoints, idempotency/audit DB, Redis Streams queue + DLQ |
+| **MySQL / Redis** | `deploy/docker-compose.yml` | `3306` / `6379` | Checkpoints, idempotency/audit DB, Redis Streams queue + DLQ |
 
 ---
 
@@ -129,6 +129,8 @@ flowchart TD
      OPENAI_BASE_URL=https://api.cohere.ai/compatibility/v1
      LLM_MODEL=command-a-03-2025
      ```
+
+   The local stack provisions MySQL 8.4 with a new `mysql_data` volume. For an external deployment, provision a MySQL database and set the Helm `DATABASE_URL` secret to `mysql+aiomysql://USER:PASSWORD@HOST:3306/DATABASE`. The gateway and worker need permission to create tables and indexes. Existing deployments should drain the queue and back up and transfer their review history before switching the connection string. Finish in-flight reviews before cutover because the checkpoint formats differ.
 
 2. **Build the offline analyzer image & start all services** (Alembic migrations run automatically via `migrate`):
    ```bash

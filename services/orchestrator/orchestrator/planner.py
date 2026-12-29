@@ -446,7 +446,11 @@ def _allocate_agent_budgets(
         budgets[agent] = {
             "step_budget": settings.planner_step_budget_per_agent,
             "token_budget": max(
-                1_000, int(settings.planner_total_token_budget * share)
+                1,
+                int(
+                    min(settings.planner_total_token_budget, settings.run_max_tokens)
+                    * share
+                ),
             ),
             "dollar_budget": round(settings.planner_total_dollar_budget * share, 4),
         }

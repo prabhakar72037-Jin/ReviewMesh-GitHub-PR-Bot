@@ -120,11 +120,13 @@ async def _set_repo_pause(
         update(Repository)
         .where(Repository.repository_id == repository_id)
         .values(pause_state=paused)
-        .returning(
-            Repository.repository_id, Repository.repository_name, Repository.pause_state
-        )
     )
-    result = await session.execute(stmt)
+    await session.execute(stmt)
+    result = await session.execute(
+        select(
+            Repository.repository_id, Repository.repository_name, Repository.pause_state
+        ).where(Repository.repository_id == repository_id)
+    )
     row = result.first()
     if row is None:
         raise HTTPException(

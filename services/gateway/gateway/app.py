@@ -3,7 +3,7 @@ FastAPI application for the ReviewMesh Gateway service.
 
 Responsibilities:
 1. Verify GitHub webhook HMAC-SHA256 signatures.
-2. Enforce webhook delivery idempotency via PostgreSQL ``webhook_deliveries``.
+2. Enforce webhook delivery idempotency via MySQL ``webhook_deliveries``.
 3. Filter unsupported/ignored webhook events without retrying.
 4. Enqueue accepted events onto Redis Streams for the Orchestrator.
 5. Expose ``/health`` and ``/ready`` endpoints for container orchestration.
@@ -11,20 +11,20 @@ Responsibilities:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 from uuid import uuid4
 
-import shared.metrics as shared_metrics  # noqa: F401
+import shared.metrics as shared_metrics
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 from shared.constants import (
     PR_TRIGGER_ACTIONS,
-    PROCESSING_STATUS_FAILED,
     PROCESSING_STATUS_PROCESSED,
     SUPPORTED_WEBHOOK_EVENTS,
     WEBHOOK_EVENT_PR,
@@ -59,7 +59,7 @@ from .idempotency import (
     update_delivery_status,
 )
 from .metrics import WEBHOOK_DURATION_SECONDS, WEBHOOK_REQUESTS_TOTAL
-from .queue import enqueue_webhook_event
+from .queue import enqueue_webhook_event, relay_outbox
 from .security import compute_payload_hash, verify_github_signature
 
 logger = get_logger(__name__)
@@ -67,7 +67,7 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Initialise logging, PostgreSQL engine, and Redis client on startup."""
+    """Initialise logging, MySQL engine, and Redis client on startup."""
     settings = get_settings()
     configure_logging(
         settings.service_name,
@@ -80,10 +80,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     redis_client = Redis.from_url(settings.redis_url, decode_responses=False)
     app.state.redis = redis_client
 
+    relay = asyncio.create_task(relay_outbox(redis_client, settings.redis_stream_name))
     logger.info("Gateway started", redis_stream=settings.redis_stream_name)
     try:
         yield
     finally:
+        relay.cancel()
+        with suppress(asyncio.CancelledError):
+            await relay
         await redis_client.aclose()
         await close_engine()
         logger.info("Gateway stopped")
@@ -178,7 +182,7 @@ async def health() -> dict[str, str]:
 @app.get("/readyz", status_code=status.HTTP_200_OK)
 @app.get("/ready", status_code=status.HTTP_200_OK, include_in_schema=False)
 async def ready(request: Request) -> dict[str, str]:
-    """Readiness probe checking PostgreSQL and Redis connectivity."""
+    """Readiness probe checking MySQL and Redis connectivity."""
     try:
         engine = get_engine()
         async with engine.connect() as conn:
@@ -204,8 +208,23 @@ async def ready(request: Request) -> dict[str, str]:
 
 
 @app.get("/metrics", status_code=status.HTTP_200_OK)
-async def metrics() -> Response:
+async def metrics(request: Request) -> Response:
     """Prometheus metrics exposition endpoint."""
+    stream = get_settings().redis_stream_name
+    try:
+        groups = await asyncio.wait_for(
+            request.app.state.redis.xinfo_groups(stream), timeout=1
+        )
+        group_name = get_settings().redis_consumer_group
+        for group in groups:
+            name = group["name"]
+            consumer = name.decode() if isinstance(name, bytes) else name
+            if consumer == group_name and group.get("lag") is not None:
+                shared_metrics.QUEUE_DEPTH.labels(stream=stream).set(
+                    group["pending"] + group["lag"]
+                )
+    except Exception:
+        pass
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
@@ -412,6 +431,11 @@ async def github_webhook(
                     "trace_id": trace_id,
                 }
 
+        await update_delivery_status(
+            session,
+            delivery_id=x_github_delivery,
+            processing_status=PROCESSING_STATUS_PROCESSED,
+        )
         try:
             stream_entry_id = await enqueue_webhook_event(
                 redis_client,
@@ -420,25 +444,16 @@ async def github_webhook(
                 event_type=x_github_event,
                 trace_id=trace_id,
                 payload=payload,
+                session=session,
             )
         except Exception as exc:
             outcome = "enqueue_failed"
-            await update_delivery_status(
-                session,
-                delivery_id=x_github_delivery,
-                processing_status=PROCESSING_STATUS_FAILED,
-            )
             logger.error("Failed to enqueue webhook event to Redis", error=str(exc))
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Failed to enqueue webhook event",
             ) from exc
 
-        await update_delivery_status(
-            session,
-            delivery_id=x_github_delivery,
-            processing_status=PROCESSING_STATUS_PROCESSED,
-        )
         outcome = "accepted"
         logger.info(
             "Webhook event accepted and enqueued",

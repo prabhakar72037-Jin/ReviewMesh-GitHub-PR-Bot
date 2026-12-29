@@ -127,6 +127,8 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
         deterministic_findings = analyze_security_deterministically(request, evidence)
 
         llm_res = await optional_llm_analyze(
+            dollar_budget=request.dollar_budget,
+            token_budget=request.token_budget,
             agent=AgentType.security,
             system_prompt=SYSTEM_PROMPT,
             user_prompt=prompt,

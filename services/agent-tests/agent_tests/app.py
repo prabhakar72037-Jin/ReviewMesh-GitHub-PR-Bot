@@ -87,6 +87,8 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
             has_existing_test_file=has_existing_test_file,
         )
         llm_res = await optional_llm_analyze(
+            dollar_budget=request.dollar_budget,
+            token_budget=request.token_budget,
             agent=AgentType.tests,
             system_prompt=SYSTEM_PROMPT,
             user_prompt=prompt,

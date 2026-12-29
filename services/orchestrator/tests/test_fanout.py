@@ -24,7 +24,7 @@ from shared.schemas import (
 
 def _settings(timeout: float = 1.0) -> OrchestratorSettings:
     return OrchestratorSettings(
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         agent_timeout_seconds=timeout,
         json_logs=False,

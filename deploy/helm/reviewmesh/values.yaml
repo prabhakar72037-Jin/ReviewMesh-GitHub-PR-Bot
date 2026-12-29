@@ -107,7 +107,7 @@ pdb:
 networkPolicies:
   enabled: true
   ingressControllerNamespace: ingress-nginx
-  postgresPort: 5432
+  mysqlPort: 3306
   redisPort: 6379
 
 keda:

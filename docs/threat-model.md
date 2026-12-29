@@ -13,7 +13,7 @@ Trust boundaries:
 ## 2. Assets to Protect
 - GitHub App private key & installation tokens
 - LLM provider API keys
-- PostgreSQL audit/usage database & Redis Streams
+- MySQL audit/usage database & Redis Streams
 - Repository source code confidentiality (no cross-tenant leakage)
 - GitHub PR comment integrity (no attacker-controlled approvals or spam)
 
@@ -39,7 +39,7 @@ ReviewMesh never runs `pytest`, `npm`, or arbitrary PR code (see [ADR-001](adr/0
 - **Kill Switches**: Global pause (`POST /admin/pause` via Redis key `reviewmesh:global_pause`) and per-repo pause (`POST /admin/repositories/{id}/pause`).
 
 ## 8. Information Disclosure
-- Agents have no access to `GITHUB_APP_PRIVATE_KEY`, `LLM_API_KEY`, or Postgres credentials.
+- Agents have no access to `GITHUB_APP_PRIVATE_KEY`, `LLM_API_KEY`, or MySQL credentials.
 - Structured JSON logs redact secrets and emit only `trace_id`, `run_id`, `task_id`, `service`, and `agent`.
 
 ---

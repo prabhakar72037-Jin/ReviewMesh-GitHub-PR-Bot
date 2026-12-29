@@ -27,13 +27,14 @@ class GatewaySettings(BaseSettings):
     json_logs: bool = Field(default=True)
 
     database_url: str = Field(
-        default="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        default="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         description="Async SQLAlchemy connection string.",
     )
     redis_url: str = Field(
         default="redis://localhost:6379/0",
         description="Redis connection string for webhook event queueing.",
     )
+    redis_consumer_group: str = "reviewmesh:orchestrators"
     redis_stream_name: str = Field(
         default="reviewmesh:jobs",
         description="Redis Stream key where accepted webhook jobs are published.",

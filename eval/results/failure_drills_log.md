@@ -1,5 +1,8 @@
 # ReviewMesh Phase 4 (M4) — Acceptance Suite & Failure Drills Log
 
+Historical record from before the MySQL migration. Database commands and results below describe the original deployment.
+
+
 ## 1. Automated Acceptance Suite (`tests/acceptance/test_acceptance_suite.py`)
 
 Command:

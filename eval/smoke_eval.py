@@ -18,7 +18,7 @@ from shared.schemas import AgentType, Finding, Severity
 
 def _settings() -> OrchestratorSettings:
     return OrchestratorSettings(
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         json_logs=False,
     )

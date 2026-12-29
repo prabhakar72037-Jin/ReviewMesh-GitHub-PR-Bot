@@ -153,47 +153,51 @@ class GitHubAppClient:
             )
             return token
 
+    async def pull_refs(
+        self, repo: str, pr_number: int, installation_id: int | None
+    ) -> tuple[str, str]:
+        token = await self.get_access_token(repo=repo, installation_id=installation_id)
+        if not token:
+            raise RuntimeError("Missing GitHub credentials")
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            response = await client.get(
+                f"{self._api_base}/repos/{repo}/pulls/{pr_number}",
+                headers={**_GITHUB_HEADERS, "Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+            pr = response.json()
+            return pr["base"]["sha"], pr["head"]["sha"]
+
     async def get_pull_request_files(
         self,
         *,
         repo: str,
         pr_number: int,
         installation_id: int | None = None,
-        max_pages: int = 5,
+        base_sha: str,
+        head_sha: str,
     ) -> list[dict[str, Any]]:
-        """Fetch changed files and patches for a PR from GitHub REST API."""
+        """Read an immutable base/head comparison, including fork commit objects."""
         token = await self.get_access_token(repo=repo, installation_id=installation_id)
         if not token:
-            return []
-
-        headers = {**_GITHUB_HEADERS, "Authorization": f"Bearer {token}"}
-        files: list[dict[str, Any]] = []
+            raise RuntimeError("Missing GitHub credentials")
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            for page in range(1, max_pages + 1):
-                resp = await client.get(
-                    f"{self._api_base}/repos/{repo}/pulls/{pr_number}/files",
-                    params={"per_page": 100, "page": page},
-                    headers=headers,
-                )
-                resp.raise_for_status()
-                batch = resp.json()
-                if not isinstance(batch, list) or not batch:
-                    break
-                for item in batch:
-                    if item.get("status") == "removed":
-                        continue
-                    files.append(
-                        {
-                            "path": str(item.get("filename") or ""),
-                            "diff": str(item.get("patch") or ""),
-                            "status": str(item.get("status") or "modified"),
-                            "additions": int(item.get("additions") or 0),
-                            "deletions": int(item.get("deletions") or 0),
-                        }
-                    )
-                if len(batch) < 100:
-                    break
-        return files
+            resp = await client.get(
+                f"{self._api_base}/repos/{repo}/compare/{base_sha}...{head_sha}",
+                params={"per_page": 1},
+                headers={**_GITHUB_HEADERS, "Authorization": f"Bearer {token}"},
+            )
+            resp.raise_for_status()
+            return [
+                {
+                    "path": item["filename"],
+                    "diff": item.get("patch") or "",
+                    "status": item["status"],
+                    "additions": item["additions"],
+                    "deletions": item["deletions"],
+                }
+                for item in resp.json()["files"]
+            ]
 
     async def get_file_content(
         self,
@@ -233,6 +237,7 @@ class GitHubAppClient:
         commit_id: str | None,
         body: str,
         comments: list[dict[str, Any]],
+        run_id: str,
         installation_id: int | None = None,
     ) -> dict[str, Any]:
         """
@@ -243,12 +248,10 @@ class GitHubAppClient:
         """
         token = await self.get_access_token(repo=repo, installation_id=installation_id)
         if not token:
-            return {
-                "posted": False,
-                "reason": "no_github_credentials",
-                "comment_ids": [],
-            }
+            raise RuntimeError("Missing GitHub publishing credentials")
 
+        marker = f"<!-- reviewmesh-run:{run_id} -->"
+        body = f"{body}\n\n{marker}"
         headers = {**_GITHUB_HEADERS, "Authorization": f"Bearer {token}"}
         payload: dict[str, Any] = {
             "event": "COMMENT",
@@ -261,46 +264,65 @@ class GitHubAppClient:
 
         url = f"{self._api_base}/repos/{repo}/pulls/{pr_number}/reviews"
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            resp = await client.post(url, json=payload, headers=headers)
-            if resp.status_code == 422 and comments:
-                # Anchor mismatch on GitHub side: fall back to summary-only review
-                fallback_lines = [
-                    body,
-                    "",
-                    "### Inline Comments (Summary Fallback)",
-                ]
-                for c in comments:
-                    fallback_lines.append(
-                        f"- **`{c.get('path')}:{c.get('line')}`** — {c.get('body')}"
+
+            async def pages(endpoint):
+                page = 1
+                while True:
+                    response = await client.get(
+                        endpoint,
+                        headers=headers,
+                        params={"per_page": 100, "page": page},
                     )
-                fallback_payload = {
-                    "event": "COMMENT",
-                    "body": "\n".join(fallback_lines),
-                }
-                if commit_id and len(commit_id) == 40:
-                    fallback_payload["commit_id"] = commit_id
-                resp = await client.post(url, json=fallback_payload, headers=headers)
+                    response.raise_for_status()
+                    items = response.json()
+                    for item in items:
+                        yield item
+                    if len(items) < 100:
+                        break
+                    page += 1
 
-            resp.raise_for_status()
-            review_data = resp.json()
-            review_id = review_data.get("id")
-            comment_ids = [int(review_id)] if isinstance(review_id, int) else []
+            review_id = None
+            async for review in pages(url):
+                if (
+                    marker in (review.get("body") or "")
+                    and review.get("commit_id") == commit_id
+                ):
+                    review_id = review["id"]
+                    break
+            if review_id is None:
+                resp = await client.post(url, json=payload, headers=headers)
+                if resp.status_code == 422 and comments:
+                    # Anchor mismatch on GitHub side: fall back to summary-only review
+                    fallback_lines = [
+                        body,
+                        "",
+                        "### Inline Comments (Summary Fallback)",
+                    ]
+                    for c in comments:
+                        fallback_lines.append(
+                            f"- **`{c.get('path')}:{c.get('line')}`** — {c.get('body')}"
+                        )
+                    fallback_payload = {
+                        "event": "COMMENT",
+                        "body": "\n".join(fallback_lines),
+                    }
+                    if commit_id and len(commit_id) == 40:
+                        fallback_payload["commit_id"] = commit_id
+                    resp = await client.post(
+                        url, json=fallback_payload, headers=headers
+                    )
 
-            # Fetch individual review comment IDs created as part of the review
-            if isinstance(review_id, int) and comments:
-                c_resp = await client.get(
-                    f"{url}/{review_id}/comments",
-                    headers=headers,
-                )
-                if c_resp.status_code == 200 and isinstance(c_resp.json(), list):
-                    comment_ids = [
-                        int(item["id"])
-                        for item in c_resp.json()
-                        if isinstance(item, dict) and isinstance(item.get("id"), int)
-                    ] or comment_ids
-
+                resp.raise_for_status()
+                review_data = resp.json()
+                review_id = review_data["id"]
+            published = (
+                [item async for item in pages(f"{url}/{review_id}/comments")]
+                if comments
+                else []
+            )
             return {
                 "posted": True,
                 "review_id": review_id,
-                "comment_ids": comment_ids,
+                "comment_ids": [item["id"] for item in published],
+                "comments": published,
             }

@@ -6,26 +6,46 @@ from __future__ import annotations
 
 import asyncio
 import signal
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import shared.metrics as shared_metrics  # noqa: F401
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.mysql.aio import AIOMySQLSaver
 from prometheus_client import start_http_server
 from redis.asyncio import Redis
 from shared.db.migrate import ensure_database_migrated
-from shared.db.session import close_engine, init_engine
+from shared.db.session import close_engine, get_engine, init_engine
 from shared.logging import configure_logging, get_logger
 from shared.telemetry import configure_otel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from .config import OrchestratorSettings, get_settings
 from .consumer import claimer_loop, consume_loop, ensure_consumer_group
 from .graph import build_review_graph
-from .recovery import ensure_langgraph_schema, to_psycopg_conn_string
 
 logger = get_logger(__name__)
 
 
+@asynccontextmanager
+async def mysql_checkpointer(engine: AsyncEngine) -> AsyncIterator[AIOMySQLSaver]:
+    """Initialize the saver once at a time across worker replicas."""
+    async with engine.connect() as connection:
+        await connection.execution_options(isolation_level="AUTOCOMMIT")
+        raw = await connection.get_raw_connection()
+        saver = AIOMySQLSaver(raw.driver_connection)
+        lock = {"name": "reviewmesh.langgraph.setup"}
+        if await connection.scalar(text("SELECT GET_LOCK(:name, 60)"), lock) != 1:
+            raise TimeoutError("Timed out waiting for LangGraph checkpoint setup")
+        try:
+            await saver.setup()
+        finally:
+            await connection.execute(text("SELECT RELEASE_LOCK(:name)"), lock)
+        yield saver
+
+
 async def run_worker(settings: OrchestratorSettings | None = None) -> None:
-    """Initialise DB, LangGraph AsyncPostgresSaver, Redis, and run worker loops."""
+    """Initialise DB, LangGraph AIOMySQLSaver, Redis, and run worker loops."""
     cfg = settings or get_settings()
     configure_logging(
         cfg.service_name,
@@ -36,9 +56,6 @@ async def run_worker(settings: OrchestratorSettings | None = None) -> None:
     start_http_server(8080)
     await ensure_database_migrated(cfg.database_url)
     init_engine(cfg.database_url)
-
-    await ensure_langgraph_schema(cfg.database_url, cfg.langgraph_schema)
-    pg_conn_str = to_psycopg_conn_string(cfg.database_url, cfg.langgraph_schema)
 
     redis_client = Redis.from_url(cfg.redis_url, decode_responses=False)
     stop_event = asyncio.Event()
@@ -52,8 +69,7 @@ async def run_worker(settings: OrchestratorSettings | None = None) -> None:
             pass
 
     try:
-        async with AsyncPostgresSaver.from_conn_string(pg_conn_str) as checkpointer:
-            await checkpointer.setup()
+        async with mysql_checkpointer(get_engine()) as checkpointer:
             graph = build_review_graph(checkpointer=checkpointer)
 
             await ensure_consumer_group(
@@ -65,7 +81,6 @@ async def run_worker(settings: OrchestratorSettings | None = None) -> None:
             logger.info(
                 "Orchestrator worker ready",
                 consumer=cfg.consumer_name,
-                langgraph_schema=cfg.langgraph_schema,
             )
 
             await asyncio.gather(

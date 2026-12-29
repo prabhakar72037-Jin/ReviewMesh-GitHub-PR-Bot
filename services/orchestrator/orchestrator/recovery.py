@@ -1,16 +1,13 @@
 """
-PostgreSQL checkpointing helpers and ReviewRun lifecycle management.
+MySQL checkpointing helpers and ReviewRun lifecycle management.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-import psycopg
-from psycopg import sql
 from shared.db.models import ReviewRun
 from shared.db.repositories import ensure_installation_and_repository
 from shared.logging import get_logger
@@ -21,28 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .graph import ReviewGraphState
 
 logger = get_logger(__name__)
-
-
-def to_psycopg_conn_string(database_url: str, schema: str | None = None) -> str:
-    """
-    Convert a SQLAlchemy ``postgresql+psycopg://...`` URL to a libpq DSN
-    compatible with ``AsyncPostgresSaver.from_conn_string()``.
-    """
-    conn = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
-    if schema:
-        separator = "&" if "?" in conn else "?"
-        opts = quote(f"-csearch_path={schema},public", safe="")
-        conn = f"{conn}{separator}options={opts}"
-    return conn
-
-
-async def ensure_langgraph_schema(database_url: str, schema: str) -> None:
-    """Create the dedicated PostgreSQL schema for LangGraph checkpoints if missing."""
-    conn_str = to_psycopg_conn_string(database_url)
-    async with await psycopg.AsyncConnection.connect(conn_str, autocommit=True) as conn:
-        await conn.execute(
-            sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema))
-        )
 
 
 async def get_or_create_review_run(session: AsyncSession, job: dict[str, Any]) -> UUID:
@@ -65,27 +40,14 @@ async def get_or_create_review_run(session: AsyncSession, job: dict[str, Any]) -
     pr_number = job.get("pr_number")
     head_sha = job.get("head_sha") or ("0" * 40)
 
-    if isinstance(repository_id, int) and isinstance(pr_number, int):
-        active_stmt = (
-            select(ReviewRun.id)
-            .where(
-                ReviewRun.repository_id == repository_id,
-                ReviewRun.pull_request_number == pr_number,
-                ReviewRun.head_commit_sha == head_sha,
-                ReviewRun.status.in_([RunStatus.queued.value, RunStatus.running.value]),
-            )
-            .limit(1)
-        )
-        active_id = (await session.execute(active_stmt)).scalar_one_or_none()
-        if active_id is not None:
-            return active_id
-
     if not isinstance(repository_id, int):
         raise ValueError("Job payload missing integer repository_id")
 
     repo_name = str(job.get("repo") or f"unknown/{repository_id}")
     raw_inst_id = job.get("installation_id")
-    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    payload = job.get("payload")
+    if not isinstance(payload, dict):
+        payload = {}
     if not isinstance(raw_inst_id, int):
         raw_inst_id = (payload.get("installation") or {}).get("id")
     owner_login = ((payload.get("repository") or {}).get("owner") or {}).get("login")
@@ -98,7 +60,13 @@ async def get_or_create_review_run(session: AsyncSession, job: dict[str, Any]) -
         account_name=str(owner_login) if owner_login else None,
     )
 
-    run_id = uuid4()
+    run_id = (
+        uuid5(NAMESPACE_URL, "reviewmesh:delivery:" + str(job["delivery_id"]))
+        if job.get("delivery_id")
+        else uuid4()
+    )
+    if await session.get(ReviewRun, run_id) is not None:
+        return run_id
     new_run = ReviewRun(
         id=run_id,
         repository_id=repository_id,
@@ -159,6 +127,7 @@ async def run_or_resume_workflow(
         result = await graph.ainvoke(None, config=config)
         return dict(result)
 
+    pull = (job.get("payload") or {}).get("pull_request") or {}
     initial_state: ReviewGraphState = {
         "run_id": str(run_id),
         "delivery_id": str(job.get("delivery_id") or ""),
@@ -168,7 +137,11 @@ async def run_or_resume_workflow(
         "pr_number": int(job.get("pr_number") or 1),
         "head_sha": str(job.get("head_sha") or ("0" * 40)),
         "trace_id": str(job.get("trace_id") or ""),
-        "context": {},
+        "context": {
+            "base_sha": (pull.get("base") or {}).get("sha"),
+            "command": job.get("command"),
+            "command_arg": job.get("command_arg"),
+        },
         "plan": {},
         "run_notices": [],
         "agent_results": {},

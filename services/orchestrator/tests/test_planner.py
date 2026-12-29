@@ -34,7 +34,7 @@ class _FakeRoutingLLM:
 
 def _settings(**overrides) -> OrchestratorSettings:
     return OrchestratorSettings(
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         json_logs=False,
         **overrides,
@@ -145,6 +145,7 @@ async def test_ambiguous_files_invoke_routing_llm() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_workflow")
 async def test_graph_skips_agents_and_posts_summary_on_docs_only_pr() -> None:
     saver = MemorySaver()
     fan_out_calls: list[str] = []

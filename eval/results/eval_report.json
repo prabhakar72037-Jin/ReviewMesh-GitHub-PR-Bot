@@ -97,14 +97,14 @@
   },
   "operational_metrics": {
     "reviewmesh": {
-      "p50_latency_ms": 0.297,
-      "p95_latency_ms": 1.257,
+      "p50_latency_ms": 0.439,
+      "p95_latency_ms": 1.766,
       "avg_comments_per_pr": 0.587,
       "avg_cost_usd_per_pr": 8.6e-05
     },
     "baseline": {
-      "p50_latency_ms": 0.023,
-      "p95_latency_ms": 0.061,
+      "p50_latency_ms": 0.026,
+      "p95_latency_ms": 0.077,
       "avg_comments_per_pr": 1.365,
       "avg_cost_usd_per_pr": 0.00014
     }

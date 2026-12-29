@@ -27,7 +27,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.mysql import DATETIME
 
 # ---------------------------------------------------------------------------
 # Revision identifiers
@@ -57,9 +57,9 @@ def upgrade() -> None:
         ),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
+            DATETIME(fsp=6),
             nullable=False,
-            server_default=sa.text("now()"),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
         ),
         sa.PrimaryKeyConstraint("id", name="pk_installations"),
         sa.UniqueConstraint("installation_id", name="uq_installations_installation_id"),
@@ -94,14 +94,12 @@ def upgrade() -> None:
             nullable=False,
             server_default="5.0",
         ),
-        sa.Column(
-            "config_snapshot", postgresql.JSONB(astext_type=sa.Text()), nullable=True
-        ),
+        sa.Column("config_snapshot", sa.JSON(), nullable=True),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
+            DATETIME(fsp=6),
             nullable=False,
-            server_default=sa.text("now()"),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
         ),
         sa.ForeignKeyConstraint(
             ["installation_id"],
@@ -139,9 +137,9 @@ def upgrade() -> None:
         sa.Column("event_type", sa.String(length=100), nullable=False),
         sa.Column(
             "received_at",
-            sa.DateTime(timezone=True),
+            DATETIME(fsp=6),
             nullable=False,
-            server_default=sa.text("now()"),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
         ),
         sa.Column(
             "processing_status",
@@ -177,9 +175,9 @@ def upgrade() -> None:
         "review_runs",
         sa.Column(
             "id",
-            postgresql.UUID(as_uuid=True),
+            sa.Uuid(as_uuid=True),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
+            server_default=sa.text("(REPLACE(UUID(), '-', ''))"),
         ),
         sa.Column("repository_id", sa.BigInteger(), nullable=False),
         sa.Column("pull_request_number", sa.Integer(), nullable=False),
@@ -189,8 +187,8 @@ def upgrade() -> None:
             "status", sa.String(length=50), nullable=False, server_default="queued"
         ),
         sa.Column("trace_id", sa.String(length=128), nullable=False),
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("started_at", DATETIME(fsp=6), nullable=True),
+        sa.Column("ended_at", DATETIME(fsp=6), nullable=True),
         sa.Column("total_tokens", sa.Integer(), nullable=False, server_default="0"),
         sa.Column(
             "total_cost_usd",
@@ -222,11 +220,11 @@ def upgrade() -> None:
         "agent_tasks",
         sa.Column(
             "id",
-            postgresql.UUID(as_uuid=True),
+            sa.Uuid(as_uuid=True),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
+            server_default=sa.text("(REPLACE(UUID(), '-', ''))"),
         ),
-        sa.Column("review_run_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("review_run_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("agent_name", sa.String(length=50), nullable=False),
         sa.Column(
             "status", sa.String(length=50), nullable=False, server_default="pending"
@@ -259,11 +257,11 @@ def upgrade() -> None:
         "findings",
         sa.Column(
             "id",
-            postgresql.UUID(as_uuid=True),
+            sa.Uuid(as_uuid=True),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
+            server_default=sa.text("(REPLACE(UUID(), '-', ''))"),
         ),
-        sa.Column("review_run_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("review_run_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("agent_name", sa.String(length=50), nullable=False),
         sa.Column("file_path", sa.String(length=1024), nullable=False),
         sa.Column("line_start", sa.Integer(), nullable=False),
@@ -275,9 +273,9 @@ def upgrade() -> None:
         sa.Column("explanation", sa.Text(), nullable=False),
         sa.Column(
             "evidence",
-            postgresql.JSONB(astext_type=sa.Text()),
+            sa.JSON(),
             nullable=False,
-            server_default="{}",
+            server_default=sa.text("(JSON_OBJECT())"),
         ),
         sa.Column("suggested_fix", sa.Text(), nullable=True),
         sa.Column("state", sa.String(length=20), nullable=True),
@@ -293,7 +291,9 @@ def upgrade() -> None:
     op.create_index("ix_findings_severity", "findings", ["severity"])
     op.create_index("ix_findings_state", "findings", ["state"])
     op.create_index("ix_findings_agent_name", "findings", ["agent_name"])
-    op.create_index("ix_findings_file_path", "findings", ["file_path"])
+    op.create_index(
+        "ix_findings_file_path", "findings", ["file_path"], mysql_length=191
+    )
 
     # -------------------------------------------------------------------
     # 7. posted_comments
@@ -302,17 +302,17 @@ def upgrade() -> None:
         "posted_comments",
         sa.Column(
             "id",
-            postgresql.UUID(as_uuid=True),
+            sa.Uuid(as_uuid=True),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
+            server_default=sa.text("(REPLACE(UUID(), '-', ''))"),
         ),
-        sa.Column("finding_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("finding_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("github_comment_id", sa.BigInteger(), nullable=False),
         sa.Column(
             "posted_at",
-            sa.DateTime(timezone=True),
+            DATETIME(fsp=6),
             nullable=False,
-            server_default=sa.text("now()"),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
         ),
         sa.ForeignKeyConstraint(
             ["finding_id"],
@@ -336,20 +336,20 @@ def upgrade() -> None:
         "feedback",
         sa.Column(
             "id",
-            postgresql.UUID(as_uuid=True),
+            sa.Uuid(as_uuid=True),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
+            server_default=sa.text("(REPLACE(UUID(), '-', ''))"),
         ),
-        sa.Column("finding_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("finding_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("feedback_type", sa.String(length=20), nullable=False),
         sa.Column("reaction", sa.String(length=50), nullable=True),
         sa.Column("reply", sa.Text(), nullable=True),
         sa.Column("user_login", sa.String(length=255), nullable=False),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
+            DATETIME(fsp=6),
             nullable=False,
-            server_default=sa.text("now()"),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
         ),
         sa.ForeignKeyConstraint(
             ["finding_id"],
@@ -370,11 +370,11 @@ def upgrade() -> None:
         "tool_call_logs",
         sa.Column(
             "id",
-            postgresql.UUID(as_uuid=True),
+            sa.Uuid(as_uuid=True),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
+            server_default=sa.text("(REPLACE(UUID(), '-', ''))"),
         ),
-        sa.Column("review_run_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("review_run_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("agent_name", sa.String(length=50), nullable=False),
         sa.Column("tool_name", sa.String(length=100), nullable=False),
         sa.Column("argument_hash", sa.String(length=64), nullable=False),
@@ -382,9 +382,9 @@ def upgrade() -> None:
         sa.Column("latency_ms", sa.Integer(), nullable=True),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
+            DATETIME(fsp=6),
             nullable=False,
-            server_default=sa.text("now()"),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
         ),
         sa.ForeignKeyConstraint(
             ["review_run_id"],
@@ -405,25 +405,25 @@ def upgrade() -> None:
     # 10. checkpoints
     # -------------------------------------------------------------------
     op.create_table(
-        "checkpoints",
+        "review_checkpoints",
         sa.Column(
             "id",
-            postgresql.UUID(as_uuid=True),
+            sa.Uuid(as_uuid=True),
             nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
+            server_default=sa.text("(REPLACE(UUID(), '-', ''))"),
         ),
-        sa.Column("review_run_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("review_run_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("stage", sa.String(length=100), nullable=False),
         sa.Column(
             "serialized_state",
-            postgresql.JSONB(astext_type=sa.Text()),
+            sa.JSON(),
             nullable=False,
         ),
         sa.Column(
             "created_at",
-            sa.DateTime(timezone=True),
+            DATETIME(fsp=6),
             nullable=False,
-            server_default=sa.text("now()"),
+            server_default=sa.text("CURRENT_TIMESTAMP(6)"),
         ),
         sa.ForeignKeyConstraint(
             ["review_run_id"],
@@ -433,11 +433,13 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name="pk_checkpoints"),
     )
-    op.create_index("ix_checkpoints_review_run_id", "checkpoints", ["review_run_id"])
-    op.create_index("ix_checkpoints_stage", "checkpoints", ["stage"])
+    op.create_index(
+        "ix_checkpoints_review_run_id", "review_checkpoints", ["review_run_id"]
+    )
+    op.create_index("ix_checkpoints_stage", "review_checkpoints", ["stage"])
     op.create_index(
         "ix_checkpoints_run_stage",
-        "checkpoints",
+        "review_checkpoints",
         ["review_run_id", "stage"],
     )
 
@@ -449,7 +451,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Reverse dependency order to avoid FK violations.
-    op.drop_table("checkpoints")
+    op.drop_table("review_checkpoints")
     op.drop_table("tool_call_logs")
     op.drop_table("feedback")
     op.drop_table("posted_comments")

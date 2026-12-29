@@ -46,12 +46,10 @@ if config.config_file_name is not None:
 
 # Override the sqlalchemy.url from the DATABASE_URL environment variable.
 # This keeps secrets out of alembic.ini and version control.
-_database_url = os.environ.get("DATABASE_URL")
+_database_url = config.attributes.get("database_url") or os.environ.get("DATABASE_URL")
 if _database_url:
-    # Alembic expects a synchronous URL for engine_from_config; convert if needed.
-    # For the async online mode we build the engine directly below.
-    _sync_url = _database_url.replace("postgresql+psycopg://", "postgresql+psycopg://")
-    config.set_main_option("sqlalchemy.url", _sync_url)
+    sync_url = _database_url.replace("mysql+aiomysql://", "mysql+pymysql://", 1)
+    config.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
@@ -90,7 +88,7 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """
-    Run migrations in 'online' mode against a live PostgreSQL instance.
+    Run migrations in 'online' mode against a live MySQL instance.
 
     Uses NullPool so that short-lived migration processes don't hold open
     connections after they finish.

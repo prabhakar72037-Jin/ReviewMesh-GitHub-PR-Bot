@@ -30,12 +30,8 @@ class OrchestratorSettings(BaseSettings):
     json_logs: bool = Field(default=True)
 
     database_url: str = Field(
-        default="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        default="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         description="Async SQLAlchemy connection string.",
-    )
-    langgraph_schema: str = Field(
-        default="langgraph",
-        description="PostgreSQL schema dedicated to LangGraph checkpoint tables.",
     )
 
     redis_url: str = Field(

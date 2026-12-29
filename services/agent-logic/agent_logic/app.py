@@ -12,10 +12,8 @@ from fastapi import FastAPI, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from shared.agent_runtime import (
     analyze_logic_deterministically,
-    extract_repo_metadata,
     merge_findings,
     optional_llm_analyze,
-    read_repo_file_via_mcp,
 )
 from shared.logging import (
     bind_trace_context,
@@ -66,20 +64,11 @@ async def analyze(request: AgentTaskRequest) -> AgentTaskResponse:
     """Analyze diff chunks for logic and correctness issues."""
     bind_trace_context(trace_id=request.trace_id, task_id=str(request.task_id))
     try:
-        repo, installation_id = extract_repo_metadata(request)
-        if repo and request.code_chunks:
-            first_file = str((request.code_chunks[0] or {}).get("file") or "")
-            if first_file:
-                await read_repo_file_via_mcp(
-                    repo=repo,
-                    ref=request.head_sha,
-                    path=first_file,
-                    installation_id=installation_id,
-                )
-
         prompt = build_user_prompt(request)
         deterministic_findings = analyze_logic_deterministically(request)
         llm_res = await optional_llm_analyze(
+            dollar_budget=request.dollar_budget,
+            token_budget=request.token_budget,
             agent=AgentType.logic,
             system_prompt=SYSTEM_PROMPT,
             user_prompt=prompt,

@@ -8,7 +8,9 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Any
 from uuid import UUID
 
@@ -16,11 +18,12 @@ from opentelemetry import trace
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from shared.db.session import get_async_session
+from shared.db.session import get_async_session, get_engine
 from shared.logging import bind_trace_context, clear_trace_context, get_logger
 from shared.metrics import RUN_DURATION_SECONDS
 from shared.schemas import RunStatus
 from shared.telemetry import extract_trace_context
+from sqlalchemy import text
 
 from .config import OrchestratorSettings
 from .recovery import (
@@ -72,6 +75,16 @@ async def ensure_consumer_group(
 
 async def _default_get_or_create_run(job: dict[str, Any]) -> UUID:
     async with get_async_session() as session:
+        if job.get("command") and not (job.get("head_sha") or "").strip("0"):
+            from .graph import get_github_client
+
+            base, head = await get_github_client().pull_refs(
+                job["repo"], job["pr_number"], job.get("installation_id")
+            )
+            job["head_sha"] = head
+            job.setdefault("payload", {}).setdefault("pull_request", {})["base"] = {
+                "sha": base
+            }
         return await get_or_create_review_run(session, job)
 
 
@@ -124,6 +137,32 @@ async def move_to_dlq(
     return dlq_id_str
 
 
+@asynccontextmanager
+async def delivery_lock(delivery):
+    # Includes duplicate stream entries from a retried outbox dispatch.
+    name = sha256(("reviewmesh:delivery:" + delivery).encode()).hexdigest()
+    async with get_engine().connect() as conn:
+        acquired = await conn.scalar(text("SELECT GET_LOCK(:name, 0)"), {"name": name})
+        try:
+            yield acquired == 1
+        finally:
+            if acquired:
+                await conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": name})
+
+
+async def keep_pending(redis_client, settings, message_id):
+    while True:
+        await asyncio.sleep(settings.claim_idle_ms / 3000)
+        await redis_client.xclaim(
+            settings.redis_stream_name,
+            settings.redis_consumer_group,
+            settings.consumer_name,
+            0,
+            [message_id],
+            justid=True,
+        )
+
+
 async def process_message(
     redis_client: Redis,
     graph: Any,
@@ -156,19 +195,32 @@ async def process_message(
             span.set_attribute("reviewmesh.message_id", msg_id)
             bind_trace_context(trace_id=trace_id, message_id=msg_id)
 
-            run_id = await get_run_fn(job)
-            span.set_attribute("reviewmesh.run_id", str(run_id))
-            bind_trace_context(trace_id=trace_id, run_id=str(run_id), message_id=msg_id)
+            async with delivery_lock(str(job.get("delivery_id") or msg_id)) as acquired:
+                if not acquired:
+                    return False
+                heartbeat = asyncio.create_task(
+                    keep_pending(redis_client, settings, msg_id)
+                )
+                try:
+                    run_id = await get_run_fn(job)
+                    span.set_attribute("reviewmesh.run_id", str(run_id))
+                    bind_trace_context(
+                        trace_id=trace_id, run_id=str(run_id), message_id=msg_id
+                    )
 
-            await run_or_resume_workflow(graph, job=job, run_id=run_id)
-            await mark_status_fn(run_id, RunStatus.completed)
+                    await run_or_resume_workflow(graph, job=job, run_id=run_id)
+                    await mark_status_fn(run_id, RunStatus.completed)
 
-            await redis_client.xack(
-                settings.redis_stream_name,
-                settings.redis_consumer_group,
-                msg_id,
-            )
-            await redis_client.hdel(settings.redis_retry_hash, msg_id)
+                    await redis_client.xack(
+                        settings.redis_stream_name,
+                        settings.redis_consumer_group,
+                        msg_id,
+                    )
+                    await redis_client.hdel(settings.redis_retry_hash, msg_id)
+                finally:
+                    heartbeat.cancel()
+                    with suppress(asyncio.CancelledError, Exception):
+                        await heartbeat
             RUN_DURATION_SECONDS.labels(status="completed").observe(
                 time.perf_counter() - started
             )
@@ -235,12 +287,10 @@ async def claim_stale_messages(
             consumername=settings.consumer_name,
             min_idle_time=settings.claim_idle_ms,
             start_id=next_start_id,
-            count=10,
+            count=1,
         )
         # redis-py returns (next_start_id, messages, deleted_ids)
         next_cursor, messages = result[0], result[1]
-        if not messages:
-            break
 
         for msg_id, fields in messages:
             if not fields:
@@ -269,6 +319,22 @@ async def claim_stale_messages(
     return claimed_count
 
 
+async def trim_acknowledged(redis_client, stream):
+    # Each group's earliest pending ID (or last delivered ID if idle) is a
+    # conservative lower bound. XTRIM MINID retains that entry and newer jobs.
+    groups = await redis_client.xinfo_groups(stream)
+    bounds = []
+    for group in groups:
+        pending = await redis_client.xpending(stream, group["name"])
+        boundary = pending["min"] or group["last-delivered-id"]
+        bounds.append(tuple(int(part) for part in _decode(boundary).split("-")))
+    if bounds:
+        timestamp, sequence = min(bounds)
+        await redis_client.xtrim(
+            stream, minid=f"{timestamp}-{sequence}", approximate=False
+        )
+
+
 async def claimer_loop(
     redis_client: Redis,
     graph: Any,
@@ -284,6 +350,7 @@ async def claimer_loop(
     while not stop_event.is_set():
         try:
             await claim_stale_messages(redis_client, graph, settings)
+            await trim_acknowledged(redis_client, settings.redis_stream_name)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

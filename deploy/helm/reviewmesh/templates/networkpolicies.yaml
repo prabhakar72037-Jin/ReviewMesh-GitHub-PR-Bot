@@ -69,14 +69,14 @@ spec:
   egress:
     - ports:
         - protocol: TCP
-          port: {{ .Values.networkPolicies.postgresPort }}
+          port: {{ .Values.networkPolicies.mysqlPort }}
         - protocol: TCP
           port: {{ .Values.networkPolicies.redisPort }}
         - protocol: TCP
           port: 443
 
 ---
-# 4. Only orchestrator calls agents, mcp-repo-reader, Postgres, and Redis
+# 4. Only orchestrator calls agents, mcp-repo-reader, MySQL, and Redis
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -120,7 +120,7 @@ spec:
           port: {{ .Values.services.mcpRepoReader.port }}
     - ports:
         - protocol: TCP
-          port: {{ .Values.networkPolicies.postgresPort }}
+          port: {{ .Values.networkPolicies.mysqlPort }}
         - protocol: TCP
           port: {{ .Values.networkPolicies.redisPort }}
 

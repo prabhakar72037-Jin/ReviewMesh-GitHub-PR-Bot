@@ -16,7 +16,7 @@ In a FastAPI dependency or service function::
 
 Notes
 -----
-* We use the async driver (``postgresql+psycopg`` with the asyncio dialect)
+* We use the async driver (``mysql+aiomysql`` with the asyncio dialect)
   so that all I/O is non-blocking.
 * ``expire_on_commit=False`` is set to avoid lazy-load errors after committing
   inside async context managers.
@@ -54,7 +54,7 @@ def init_engine(database_url: str, *, echo: bool = False, pool_size: int = 10) -
     ----------
     database_url:
         A SQLAlchemy-compatible async URL, e.g.
-        ``postgresql+psycopg://user:pass@host/dbname``.
+        ``mysql+aiomysql://user:pass@host/dbname``.
     echo:
         When ``True``, all SQL statements are logged at DEBUG level.
         Enable only during development; never in production.
@@ -63,15 +63,16 @@ def init_engine(database_url: str, *, echo: bool = False, pool_size: int = 10) -
     """
     global _engine, _session_factory
 
-    if not database_url.startswith("postgresql+psycopg"):
+    if not database_url.startswith("mysql+aiomysql"):
         logger.warning(
-            "DATABASE_URL does not use the psycopg async driver; "
+            "DATABASE_URL does not use the aiomysql async driver; "
             "async operations may not work correctly. "
-            "Expected URL starting with 'postgresql+psycopg'."
+            "Expected URL starting with 'mysql+aiomysql'."
         )
 
     _engine = create_async_engine(
         database_url,
+        connect_args={"init_command": "SET time_zone = '+00:00'"},
         echo=echo,
         pool_size=pool_size,
         max_overflow=20,

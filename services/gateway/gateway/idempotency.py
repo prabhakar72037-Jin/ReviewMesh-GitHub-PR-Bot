@@ -1,17 +1,9 @@
-"""
-Webhook delivery idempotency persistence helpers.
-
-Uses PostgreSQL ``INSERT ... ON CONFLICT DO NOTHING`` on
-``webhook_deliveries.delivery_id`` so concurrent duplicate deliveries are
-atomically rejected.
-"""
-
 from __future__ import annotations
 
 from shared.constants import PROCESSING_STATUS_PENDING
 from shared.db.models import Repository, WebhookDelivery
-from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import insert, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -29,20 +21,22 @@ async def record_webhook_delivery(
     ``delivery_id``), or ``False`` if a row with the same ``delivery_id``
     already exists (duplicate delivery).
     """
-    stmt = (
-        pg_insert(WebhookDelivery)
-        .values(
-            delivery_id=delivery_id,
-            event_type=event_type,
-            processing_status=PROCESSING_STATUS_PENDING,
-            payload_hash=payload_hash,
-        )
-        .on_conflict_do_nothing(index_elements=["delivery_id"])
-        .returning(WebhookDelivery.delivery_id)
-    )
-    result = await session.execute(stmt)
-    inserted_id = result.scalar_one_or_none()
-    return inserted_id is not None
+    try:
+        async with session.begin_nested():
+            await session.execute(
+                insert(WebhookDelivery).values(
+                    delivery_id=delivery_id,
+                    event_type=event_type,
+                    processing_status=PROCESSING_STATUS_PENDING,
+                    payload_hash=payload_hash,
+                )
+            )
+    except IntegrityError as exc:
+        # Only the duplicate-key error indicates an already accepted delivery.
+        if exc.orig and exc.orig.args and exc.orig.args[0] == 1062:
+            return False
+        raise
+    return True
 
 
 async def update_delivery_status(

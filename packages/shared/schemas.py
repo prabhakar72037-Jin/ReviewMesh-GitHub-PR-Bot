@@ -184,6 +184,7 @@ class AgentTaskRequest(BaseModel):
         default_factory=list,
         description="Additional context objects (test files, dependency graphs, etc.).",
     )
+    dollar_budget: float = Field(default=0.5, ge=0, allow_inf_nan=False)
     token_budget: int = Field(
         default=DEFAULT_TOKEN_BUDGET,
         ge=1,

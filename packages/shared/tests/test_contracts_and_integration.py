@@ -1,5 +1,5 @@
 """
-Pydantic schema contracts, MCP tool contracts, and Testcontainers Postgres/Redis
+Pydantic schema contracts, MCP tool contracts, and Testcontainers MySQL/Redis
 integration tests.
 """
 
@@ -84,9 +84,9 @@ def event_loop_policy():
 
 
 @pytest.mark.asyncio
-async def test_testcontainers_postgres_and_redis_integration() -> None:
+async def test_testcontainers_mysql_and_redis_integration() -> None:
     """
-    Spin up real PostgreSQL 16 and Redis 7 containers via Testcontainers to
+    Spin up real MySQL 8.4 and Redis 7 containers via Testcontainers to
     verify webhook idempotency + Redis Streams enqueueing end-to-end.
     """
     docker_mod = pytest.importorskip("docker")
@@ -95,24 +95,29 @@ async def test_testcontainers_postgres_and_redis_integration() -> None:
     except Exception:
         pytest.skip("Docker daemon not available for Testcontainers")
 
+    from datetime import UTC, datetime
+
     from gateway.idempotency import record_webhook_delivery
     from gateway.queue import enqueue_webhook_event
+    from langgraph.checkpoint.base import empty_checkpoint
+    from orchestrator.main import mysql_checkpointer
     from redis.asyncio import Redis
     from shared.db.migrate import ensure_database_migrated
+    from shared.db.models import ReviewRun
     from shared.db.repositories import ensure_installation_and_repository
     from sqlalchemy.ext.asyncio import (
         AsyncSession,
         async_sessionmaker,
         create_async_engine,
     )
-    from testcontainers.postgres import PostgresContainer
+    from testcontainers.mysql import MySqlContainer
     from testcontainers.redis import RedisContainer
 
     with (
-        PostgresContainer("postgres:16-alpine", driver="psycopg") as pg,
+        MySqlContainer("mysql:8.4", dialect="aiomysql") as mysql,
         RedisContainer("redis:7-alpine") as rc,
     ):
-        db_url = pg.get_connection_url()
+        db_url = mysql.get_connection_url()
         assert await ensure_database_migrated(db_url) is True
         engine = create_async_engine(db_url)
 
@@ -142,19 +147,77 @@ async def test_testcontainers_postgres_and_redis_integration() -> None:
 
         assert first is True
         assert second is False
-        await engine.dispose()
+
+        async def receive_same_delivery():
+            async with session_factory.begin() as session:
+                return await record_webhook_delivery(
+                    session,
+                    delivery_id="concurrent",
+                    event_type="pull_request",
+                    payload_hash="1" * 64,
+                )
+
+        assert sorted(
+            await asyncio.gather(receive_same_delivery(), receive_same_delivery())
+        ) == [False, True]
+
+        started = datetime.now(UTC)
+        async with session_factory.begin() as session:
+            run = ReviewRun(
+                repository_id=1,
+                pull_request_number=1,
+                head_commit_sha="a" * 40,
+                trigger="manual",
+                trace_id="integration",
+                started_at=started,
+            )
+            session.add(run)
+        async with session_factory() as session:
+            stored = await session.get(ReviewRun, run.id)
+            assert stored is not None and stored.started_at == started
+
+        from orchestrator.budgets import reserve_budget
+        from orchestrator.config import OrchestratorSettings
+
+        async def reserve():
+            async with session_factory.begin() as session:
+                return await reserve_budget(
+                    session,
+                    run.id,
+                    1,
+                    OrchestratorSettings(run_max_tokens=500, run_max_cost_usd=0.1),
+                )
+
+        assert sorted(await asyncio.gather(reserve(), reserve())) == [
+            (0, 0.0),
+            (500, 0.1),
+        ]
+
+        config = {"configurable": {"thread_id": "integration", "checkpoint_ns": ""}}
+        checkpoint = empty_checkpoint()
+        async with mysql_checkpointer(engine) as saver:
+            await saver.aput(config, checkpoint, {}, {})
+        async with mysql_checkpointer(engine) as saver:
+            restored = await saver.aget(config)
+            assert restored is not None and restored["id"] == checkpoint["id"]
 
         redis_host = rc.get_container_host_ip()
         redis_port = rc.get_exposed_port(6379)
         redis_client = Redis.from_url(f"redis://{redis_host}:{redis_port}/0")
-        entry_id = await enqueue_webhook_event(
-            redis_client,
-            stream_name="reviewmesh:jobs",
-            delivery_id="tc-delivery-1",
-            event_type="pull_request",
-            trace_id="tc-trace-1",
-            payload={"action": "opened", "repository": {"id": 1, "full_name": "a/b"}},
-        )
+        async with session_factory() as session:
+            entry_id = await enqueue_webhook_event(
+                redis_client,
+                session=session,
+                stream_name="reviewmesh:jobs",
+                delivery_id="tc-delivery-1",
+                event_type="pull_request",
+                trace_id="tc-trace-1",
+                payload={
+                    "action": "opened",
+                    "repository": {"id": 1, "full_name": "a/b"},
+                },
+            )
         assert entry_id
         assert await redis_client.xlen("reviewmesh:jobs") == 1
         await redis_client.aclose()
+        await engine.dispose()

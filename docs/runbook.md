@@ -92,7 +92,7 @@ curl -s -X POST "http://localhost:8089/admin/runs/${RUN_ID}/replay" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
-> **Note**: Ensure Postgres migrations (`alembic upgrade head`) are applied before querying `/admin/runs` (see [postmortem-001.md](postmortem-001.md)).
+> **Note**: Ensure MySQL migrations (`alembic upgrade head`) are applied before querying `/admin/runs` (see [postmortem-001.md](postmortem-001.md)).
 
 ---
 
@@ -120,5 +120,5 @@ kubectl -n reviewmesh exec deploy/redis -- redis-cli DEL reviewmesh:dlq
 
 1. **Immediate Mitigation**: Enable the global pause kill-switch (`POST /admin/pause`) or pause the offending repository (`POST /admin/repositories/{id}/pause`) to stop new runs immediately.
 2. **Verify Automatic Circuit Breaker**: Confirm `DEFAULT_DAILY_BUDGET_USD` (`$5.00` default) and `DEFAULT_TOKEN_BUDGET` (`32,000`) halted the runaway repo (`reviewmesh_cost_usd_total` in Prometheus/Grafana).
-3. **Inspect High-Cost Runs**: Query `GET /admin/runs` or Postgres `review_runs` / `daily_usage` ordered by `total_cost_usd DESC` to identify large diffs or retry loops.
+3. **Inspect High-Cost Runs**: Query `GET /admin/runs` or MySQL `review_runs` / `daily_usage` ordered by `total_cost_usd DESC` to identify large diffs or retry loops.
 4. **Recover**: Lower `max_inline_comments` or tighten `.reviewmesh.yml` path filters on the noisy repo, then `POST /admin/resume`.

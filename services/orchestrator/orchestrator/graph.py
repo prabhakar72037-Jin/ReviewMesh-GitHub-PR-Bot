@@ -4,7 +4,7 @@ LangGraph workflow definition for ReviewMesh.
 Checkpointed nodes:
     fetch_context -> plan -> fan_out_reviewers -> aggregate -> post
 
-Every node transition is persisted via ``AsyncPostgresSaver`` keyed by
+Every node transition is persisted via ``AIOMySQLSaver`` keyed by
 ``thread_id = str(run_id)``, allowing a crashed worker to resume from the
 last completed node without re-running finished nodes or finished agents.
 """
@@ -12,18 +12,25 @@ last completed node without re-running finished nodes or finished agents.
 from __future__ import annotations
 
 from typing import Any, TypedDict
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from shared.constants import DEFAULT_MAX_INLINE_COMMENTS
+from shared.db.models import Finding, PostedComment, ReviewRun
 from shared.db.session import get_async_session
 from shared.github_client import GitHubAppClient
 from shared.logging import get_logger
 from shared.schemas import Severity
+from sqlalchemy import select, update
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from .aggregator import aggregate_findings, reconstruct_unified_diff
-from .budgets import check_run_budget, record_run_usage_and_check_daily_cap
+from .budgets import (
+    check_run_budget,
+    record_run_usage_and_check_daily_cap,
+    reserve_budget,
+)
 from .config import get_settings
 from .fanout import HttpAgentCaller, agent_endpoints_from_settings, execute_fan_out
 from .planner import HttpRepoReaderClient, build_review_plan
@@ -81,34 +88,43 @@ async def fetch_context_node(state: ReviewGraphState) -> dict[str, Any]:
     existing_ctx = dict(state.get("context") or {})
     notices = list(state.get("run_notices") or [])
 
-    if not existing_ctx.get("changed_files") and repo and isinstance(pr_number, int):
+    head = state.get("head_sha") or ""
+    if "changed_files" not in existing_ctx and repo and isinstance(pr_number, int):
         gh_client = get_github_client()
-        if gh_client.is_configured:
-            try:
-                fetched_files = await gh_client.get_pull_request_files(
-                    repo=repo,
-                    pr_number=pr_number,
-                    installation_id=installation_id,
+        base = existing_ctx.get("base_sha")
+        if not base or not head.strip("0"):
+            base, current_head = await gh_client.pull_refs(
+                repo, pr_number, installation_id
+            )
+            if head.strip("0") and head != current_head:
+                existing_ctx["skip_reason"] = (
+                    "A newer revision superseded this queued review."
                 )
-                existing_ctx["changed_files"] = fetched_files
-                logger.info(
-                    "Fetched PR changed files from GitHub",
-                    run_id=state["run_id"],
-                    repo=repo,
-                    pr_number=pr_number,
-                    file_count=len(fetched_files),
+            head = head if head.strip("0") else current_head
+        if not existing_ctx.get("skip_reason") and existing_ctx.get("command") not in (
+            "explain",
+            "dismiss",
+        ):
+            files = await gh_client.get_pull_request_files(
+                repo=repo,
+                pr_number=pr_number,
+                installation_id=installation_id,
+                base_sha=base,
+                head_sha=head,
+            )
+            existing_ctx["changed_files"] = files
+            if len(files) >= 300:
+                notices.append(
+                    "GitHub comparisons return at most 300 files. Coverage may be partial."
                 )
-            except Exception as exc:
-                msg = f"Failed to fetch PR files from GitHub ({exc})"
-                logger.warning(msg, run_id=state["run_id"], repo=repo, error=str(exc))
-                notices.append(msg)
-
+        existing_ctx["base_sha"] = base
     return {
+        "head_sha": head,
         "context": {
             **existing_ctx,
             "repo": repo,
             "pr_number": pr_number,
-            "head_sha": state.get("head_sha"),
+            "head_sha": head,
         },
         "run_notices": notices,
         "status": "context_fetched",
@@ -119,6 +135,13 @@ async def plan_node(state: ReviewGraphState) -> dict[str, Any]:
     """Select enabled agents, budgets, and code chunks using rules-first planner."""
     logger.info("Executing node plan", run_id=state["run_id"])
     settings = get_settings()
+    ctx = state.get("context") or {}
+    if ctx.get("skip_reason") or ctx.get("command") in ("explain", "dismiss"):
+        message = ctx.get("skip_reason") or await finding_command(state, ctx)
+        return {
+            "plan": {"skip_review": True, "summary_message": message},
+            "status": "planned_skipped",
+        }
     repo_reader = (
         HttpRepoReaderClient(
             settings.mcp_repo_reader_url,
@@ -135,6 +158,15 @@ async def plan_node(state: ReviewGraphState) -> dict[str, Any]:
         settings=settings,
         repo_reader=repo_reader,
     )
+    if ctx.get("command") == "review" and ctx.get("command_arg"):
+        scope = ctx["command_arg"]
+        if scope in plan.get("agents", []):
+            plan["agents"] = [scope]
+        else:
+            plan.update(
+                skip_review=True,
+                summary_message=f"The {scope} reviewer is disabled or there are no reviewable changes.",
+            )
     existing_notices = list(state.get("run_notices") or [])
     existing_notices.extend(plan.get("run_notices") or [])
     return {
@@ -156,6 +188,23 @@ async def fan_out_reviewers_node(state: ReviewGraphState) -> dict[str, Any]:
     settings = get_settings()
     caller = HttpAgentCaller(agent_endpoints_from_settings(settings))
 
+    run_id = UUID(state["run_id"])
+    repo_id = state["repository_id"]
+    async with get_async_session() as session:
+        tokens, dollars = await reserve_budget(session, run_id, repo_id, settings)
+    plan = dict(state.get("plan") or {})
+    if not tokens or not dollars:
+        return {
+            "plan": {
+                **plan,
+                "skip_review": True,
+                "summary_message": "Review skipped because no spending budget is available.",
+            },
+            "status": "budget_exceeded",
+        }
+    limits = settings.model_copy(
+        update={"run_max_tokens": tokens, "run_max_cost_usd": dollars}
+    )
     updated_results, new_notices = await execute_fan_out(
         run_id=UUID(state["run_id"]),
         repository_id=state.get("repository_id") or 0,
@@ -164,7 +213,7 @@ async def fan_out_reviewers_node(state: ReviewGraphState) -> dict[str, Any]:
         trace_id=state.get("trace_id") or state["run_id"],
         plan=dict(state.get("plan") or {}),
         existing_results=dict(state.get("agent_results") or {}),
-        settings=settings,
+        settings=limits,
         caller=caller,
         repo=state.get("repo"),
         installation_id=state.get("installation_id"),
@@ -178,6 +227,17 @@ async def fan_out_reviewers_node(state: ReviewGraphState) -> dict[str, Any]:
 
     try:
         async with get_async_session() as session:
+            if all(
+                item.get("status") == "completed" for item in updated_results.values()
+            ):
+                await session.execute(
+                    update(ReviewRun)
+                    .where(ReviewRun.id == run_id)
+                    .values(
+                        reserved_tokens=ReviewRun.reserved_tokens - tokens,
+                        reserved_usd=ReviewRun.reserved_usd - dollars,
+                    )
+                )
             daily_notice = await record_run_usage_and_check_daily_cap(
                 session,
                 review_run_id=UUID(state["run_id"]),
@@ -285,116 +345,103 @@ def _format_summary_body(
     return "\n".join(parts)
 
 
+async def finding_command(state, ctx):
+    try:
+        finding_id = UUID(str(ctx.get("command_arg")))
+    except ValueError:
+        return "Use the finding ID printed in a ReviewMesh comment."
+    async with get_async_session() as session:
+        stmt = (
+            select(Finding)
+            .join(ReviewRun)
+            .where(
+                Finding.id == finding_id,
+                ReviewRun.repository_id == state["repository_id"],
+                ReviewRun.pull_request_number == state["pr_number"],
+            )
+            .with_for_update()
+        )
+        finding = (await session.execute(stmt)).scalar_one_or_none()
+        if finding is None:
+            return "Finding not found on this pull request."
+        if ctx["command"] == "dismiss":
+            finding.state = "dismissed"
+            return f"Dismissed finding `{finding.id}`."
+        return f"**{finding.title}** ({finding.file_path}:{finding.line_start})\n\n{finding.explanation}\n\n{finding.suggested_fix or ''}"
+
+
+async def persist_publication(run_id, items, comments):
+    if not items:
+        return
+    async with get_async_session() as session:
+        for item in items:
+            key = UUID(item["finding_id"])
+            stmt = mysql_insert(Finding).values(
+                id=key,
+                review_run_id=UUID(run_id),
+                agent_name=item["agent"],
+                file_path=item["file"],
+                line_start=item["line_start"],
+                line_end=item["line_end"],
+                severity=item["severity"],
+                category=item["category"],
+                confidence=item["confidence"],
+                title=item["title"],
+                explanation=item["explanation"],
+                evidence=item.get("evidence") or {},
+                suggested_fix=item.get("suggested_fix"),
+                state=item.get("state"),
+            )
+            await session.execute(stmt.on_duplicate_key_update(id=key))
+            for comment in comments:
+                if comment["body"].endswith(f"<!-- reviewmesh-finding:{key} -->"):
+                    stmt = mysql_insert(PostedComment).values(
+                        finding_id=key, github_comment_id=comment["id"]
+                    )
+                    await session.execute(
+                        stmt.on_duplicate_key_update(github_comment_id=comment["id"])
+                    )
+
+
 async def post_node(state: ReviewGraphState) -> dict[str, Any]:
-    """Publish aggregated review comments (or skipped-review summary) to GitHub."""
-    plan = state.get("plan") or {}
-    repo = state.get("repo")
-    pr_number = state.get("pr_number")
-    head_sha = state.get("head_sha")
-    installation_id = state.get("installation_id")
-    notices = list(state.get("run_notices") or [])
-    gh_client = get_github_client()
-
-    if plan.get("skip_review"):
-        summary_msg = str(
-            plan.get("summary_message")
-            or "ReviewMesh skipped code-review agents for this PR."
-        )
-        logger.info(
-            "Posting skipped-review summary",
-            run_id=state["run_id"],
-            skip_reason=plan.get("skip_reason"),
-            summary=summary_msg,
-        )
-        posted_ids: list[int] = []
-        if gh_client.is_configured and repo and isinstance(pr_number, int):
-            try:
-                res = await gh_client.create_pull_request_review(
-                    repo=repo,
-                    pr_number=pr_number,
-                    commit_id=head_sha,
-                    body=_format_summary_body(
-                        inline_count=0,
-                        summary_findings=[],
-                        notices=notices,
-                        dropped_anchors=0,
-                        skip_summary=summary_msg,
-                    ),
-                    comments=[],
-                    installation_id=installation_id,
-                )
-                posted_ids = list(res.get("comment_ids") or [])
-            except Exception as exc:
-                logger.warning(
-                    "Failed posting skipped-review summary to GitHub",
-                    run_id=state["run_id"],
-                    error=str(exc),
-                )
-        return {
-            "posted_comment_ids": posted_ids,
-            "status": "completed",
+    run_id = state["run_id"]
+    inline = [dict(item) for item in state.get("inline_findings") or []]
+    summary = [dict(item) for item in state.get("summary_findings") or []]
+    for index, item in enumerate(inline + summary):
+        item["finding_id"] = str(uuid5(UUID(run_id), f"finding:{index}"))
+    comments = [
+        {
+            "path": item["file"],
+            "line": item["line_end"],
+            "side": "RIGHT",
+            "body": _format_inline_comment_body(item)
+            + f"\n\nFinding ID: `{item['finding_id']}`\n<!-- reviewmesh-finding:{item['finding_id']} -->",
         }
-
-    inline_findings = list(state.get("inline_findings") or [])
-    summary_findings = list(state.get("summary_findings") or [])
-    dropped_anchors = int(state.get("hallucinated_anchors_dropped") or 0)
-
-    logger.info(
-        "Executing node post",
-        run_id=state["run_id"],
-        finding_count=len(state.get("aggregated_findings") or []),
-        inline_count=len(inline_findings),
+        for item in inline
+    ]
+    for item in summary:
+        item["explanation"] += f" (finding `{item['finding_id']}`)"
+    plan = state.get("plan") or {}
+    body = _format_summary_body(
+        inline_count=len(inline),
+        summary_findings=summary,
+        notices=state.get("run_notices") or [],
+        dropped_anchors=state.get("hallucinated_anchors_dropped", 0),
+        skip_summary=plan.get("summary_message") if plan.get("skip_review") else None,
     )
-
-    posted_ids = []
-    if gh_client.is_configured and repo and isinstance(pr_number, int):
-        gh_comments = [
-            {
-                "path": str(item["file"]),
-                "line": int(item["line_end"]),
-                "side": "RIGHT",
-                "body": _format_inline_comment_body(item),
-            }
-            for item in inline_findings
-            if item.get("file") and item.get("line_end")
-        ]
-        body = _format_summary_body(
-            inline_count=len(gh_comments),
-            summary_findings=summary_findings,
-            notices=notices,
-            dropped_anchors=dropped_anchors,
-        )
-        try:
-            res = await gh_client.create_pull_request_review(
-                repo=repo,
-                pr_number=pr_number,
-                commit_id=head_sha,
-                body=body,
-                comments=gh_comments,
-                installation_id=installation_id,
-            )
-            posted_ids = list(res.get("comment_ids") or [])
-            logger.info(
-                "Published PR review to GitHub",
-                run_id=state["run_id"],
-                repo=repo,
-                pr_number=pr_number,
-                review_id=res.get("review_id"),
-                comment_count=len(posted_ids),
-            )
-        except Exception as exc:
-            logger.warning(
-                "Failed posting PR review to GitHub",
-                run_id=state["run_id"],
-                repo=repo,
-                pr_number=pr_number,
-                error=str(exc),
-            )
-
-    return {
-        "posted_comment_ids": posted_ids,
-        "status": "completed",
-    }
+    result = await get_github_client().create_pull_request_review(
+        repo=state["repo"],
+        pr_number=state["pr_number"],
+        commit_id=state["head_sha"],
+        body=body,
+        comments=comments,
+        installation_id=state.get("installation_id"),
+        run_id=run_id,
+    )
+    if not result.get("posted"):
+        raise RuntimeError("GitHub did not confirm publication")
+    await persist_publication(run_id, inline + summary, result.get("comments", []))
+    return {"posted_comment_ids": result["comment_ids"], "status": "completed"}
 
 
 def _route_after_plan(state: ReviewGraphState) -> str:

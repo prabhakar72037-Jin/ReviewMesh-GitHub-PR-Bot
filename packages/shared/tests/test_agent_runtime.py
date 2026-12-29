@@ -133,3 +133,22 @@ def test_annotate_diff_with_line_numbers_and_merge_findings() -> None:
     assert len(merged) == 2
     assert merged[0].title == "SQLi"
     assert merged[1].category == "unsafe-yaml"
+
+
+@pytest.mark.asyncio
+async def test_insufficient_budget_never_contacts_provider(monkeypatch):
+    from shared import agent_runtime
+    from shared.schemas import AgentType
+
+    monkeypatch.setenv("LLM_API_KEY", "offline-test")
+    monkeypatch.setenv("LLM_MODEL", "command-a-03-2025")
+    client = MagicMock()
+    monkeypatch.setattr(agent_runtime.httpx, "AsyncClient", client)
+    result = await agent_runtime.optional_llm_analyze(
+        agent=AgentType.logic,
+        system_prompt="inspect",
+        user_prompt="test",
+        dollar_budget=0.000001,
+    )
+    client.assert_not_called()
+    assert result == ([], 0, 0)

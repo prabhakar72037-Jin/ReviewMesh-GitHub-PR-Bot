@@ -27,7 +27,7 @@ def _sign(body: bytes) -> str:
 def _test_settings() -> GatewaySettings:
     return GatewaySettings(
         github_webhook_secret=TEST_SECRET,
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         json_logs=False,
     )

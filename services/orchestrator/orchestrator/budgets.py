@@ -81,7 +81,7 @@ async def record_run_usage_and_check_daily_cap(
     total_cost_usd: float,
 ) -> str | None:
     """
-    Persist run token/cost totals and check per-repository daily spend in Postgres.
+    Persist run token/cost totals and check per-repository daily spend in MySQL.
 
     If today's cumulative spend meets or exceeds ``repositories.daily_budget_usd``,
     automatically sets ``repositories.pause_state = True`` and returns a notice
@@ -131,3 +131,45 @@ async def record_run_usage_and_check_daily_cap(
         return notice
 
     return None
+
+
+async def reserve_budget(session, run_id, repo_id, settings):
+    """Serialize spending authorizations for all workers reviewing a repository."""
+    repo = (
+        await session.execute(
+            select(Repository)
+            .where(Repository.repository_id == repo_id)
+            .with_for_update()
+        )
+    ).scalar_one()
+    run = (
+        await session.execute(
+            select(ReviewRun).where(ReviewRun.id == run_id).with_for_update()
+        )
+    ).scalar_one()
+    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    spent = await session.scalar(
+        select(func.sum(ReviewRun.total_cost_usd)).where(
+            ReviewRun.repository_id == repo_id, ReviewRun.started_at >= midnight
+        )
+    )
+    held = await session.scalar(
+        select(func.sum(ReviewRun.reserved_usd)).where(
+            ReviewRun.repository_id == repo_id
+        )
+    )
+    dollars = max(
+        0,
+        min(
+            settings.run_max_cost_usd
+            - float(run.total_cost_usd)
+            - float(run.reserved_usd),
+            float(repo.daily_budget_usd) - float(spent or 0) - float(held or 0),
+        ),
+    )
+    tokens = max(0, settings.run_max_tokens - run.total_tokens - run.reserved_tokens)
+    if repo.pause_state or tokens == 0 or dollars < 0.000001:
+        return 0, 0.0
+    run.reserved_tokens += tokens
+    run.reserved_usd = float(run.reserved_usd) + dollars
+    return tokens, dollars

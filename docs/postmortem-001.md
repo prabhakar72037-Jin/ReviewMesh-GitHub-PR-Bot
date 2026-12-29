@@ -1,5 +1,8 @@
 # Postmortem-001: `500 Internal Server Error` on `/admin/runs` After Postgres Restart
 
+Historical record from before the MySQL migration. Database commands and results below describe the original deployment.
+
+
 - **Date**: 2026-11-29
 - **Severity**: Medium (Admin API `/admin/runs` unavailable; `/readyz` and Redis-backed `/admin/pause` unaffected)
 - **Cluster**: `kind-reviewmesh` (namespace `reviewmesh`)

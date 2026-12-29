@@ -3,7 +3,7 @@
 # ============================================================
 #
 # Services:
-#   postgres  — primary relational store (port 5432)
+#   mysql  — primary relational store (port 3306)
 #   redis     — task queue & pub/sub, AOF persistence (port 6379)
 #   gateway   — FastAPI webhook receiver (port 8000)
 #
@@ -18,22 +18,23 @@
 services:
 
   # ----------------------------------------------------------
-  # PostgreSQL 16
+  # MySQL 8.4
   # ----------------------------------------------------------
-  postgres:
-    image: postgres:16-alpine
-    container_name: reviewmesh-postgres
+  mysql:
+    image: mysql:8.4
+    container_name: reviewmesh-mysql
     restart: unless-stopped
     environment:
-      POSTGRES_USER: reviewmesh
-      POSTGRES_PASSWORD: reviewmesh
-      POSTGRES_DB: reviewmesh
+      MYSQL_USER: reviewmesh
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-reviewmesh}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: reviewmesh
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U reviewmesh -d reviewmesh"]
+      test: ["CMD-SHELL", "mysql --protocol=tcp -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD $$MYSQL_DATABASE -e 'SELECT 1'"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -55,7 +56,7 @@ services:
       --loglevel notice
       --dir /data
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -75,9 +76,9 @@ services:
     container_name: reviewmesh-migrate
     command: ["alembic", "-c", "/app/packages/shared/alembic.ini", "upgrade", "head"]
     environment:
-      DATABASE_URL: postgresql+psycopg://reviewmesh:reviewmesh@postgres:5432/reviewmesh
+      DATABASE_URL: ${DATABASE_URL:-mysql+aiomysql://reviewmesh:reviewmesh@mysql:3306/reviewmesh}
     depends_on:
-      postgres:
+      mysql:
         condition: service_healthy
     restart: "no"
 
@@ -92,13 +93,13 @@ services:
     container_name: reviewmesh-gateway
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg://reviewmesh:reviewmesh@postgres:5432/reviewmesh
+      DATABASE_URL: ${DATABASE_URL:-mysql+aiomysql://reviewmesh:reviewmesh@mysql:3306/reviewmesh}
       REDIS_URL: redis://redis:6379/0
       GITHUB_APP_ID: ${GITHUB_APP_ID}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
-      GITHUB_PRIVATE_KEY_PATH: /app/keys/reviewmesh-github-app.2026-11-29.private-key.pem
+      GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-/app/keys/reviewmesh-github-app.2026-11-29.private-key.pem}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev-admin-token}
       LOG_LEVEL: INFO
     volumes:
@@ -106,13 +107,13 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      postgres:
+      mysql:
         condition: service_healthy
       redis:
         condition: service_healthy
 
   # ----------------------------------------------------------
-  # Orchestrator — LangGraph worker with Postgres checkpointing
+  # Orchestrator — LangGraph worker with MySQL checkpointing
   # ----------------------------------------------------------
   orchestrator:
     build:
@@ -122,10 +123,10 @@ services:
     container_name: reviewmesh-orchestrator
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+psycopg://reviewmesh:reviewmesh@postgres:5432/reviewmesh
+      DATABASE_URL: ${DATABASE_URL:-mysql+aiomysql://reviewmesh:reviewmesh@mysql:3306/reviewmesh}
       REDIS_URL: redis://redis:6379/0
       GITHUB_APP_ID: ${GITHUB_APP_ID}
-      GITHUB_PRIVATE_KEY_PATH: /app/keys/reviewmesh-github-app.2026-11-29.private-key.pem
+      GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-/app/keys/reviewmesh-github-app.2026-11-29.private-key.pem}
       AGENT_LOGIC_URL: http://agent-logic:8001
       AGENT_SECURITY_URL: http://agent-security:8002
       AGENT_TESTS_URL: http://agent-tests:8003
@@ -136,7 +137,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      postgres:
+      mysql:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -154,9 +155,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      LLM_INPUT_USD_PER_MILLION: ${LLM_INPUT_USD_PER_MILLION:-}
+      LLM_OUTPUT_USD_PER_MILLION: ${LLM_OUTPUT_USD_PER_MILLION:-}
       LOG_LEVEL: INFO
-    ports:
-      - "8001:8001"
 
   agent-security:
     build:
@@ -172,9 +173,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      LLM_INPUT_USD_PER_MILLION: ${LLM_INPUT_USD_PER_MILLION:-}
+      LLM_OUTPUT_USD_PER_MILLION: ${LLM_OUTPUT_USD_PER_MILLION:-}
       LOG_LEVEL: INFO
-    ports:
-      - "8002:8002"
 
   agent-tests:
     build:
@@ -189,9 +190,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      LLM_INPUT_USD_PER_MILLION: ${LLM_INPUT_USD_PER_MILLION:-}
+      LLM_OUTPUT_USD_PER_MILLION: ${LLM_OUTPUT_USD_PER_MILLION:-}
       LOG_LEVEL: INFO
-    ports:
-      - "8003:8003"
 
   mcp-analysis:
     build:
@@ -211,8 +212,6 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - sandbox_data:/sandbox
-    ports:
-      - "8010:8010"
 
   mcp-repo-reader:
     build:
@@ -223,12 +222,10 @@ services:
     restart: unless-stopped
     environment:
       GITHUB_APP_ID: ${GITHUB_APP_ID}
-      GITHUB_PRIVATE_KEY_PATH: /app/keys/reviewmesh-github-app.2026-11-29.private-key.pem
+      GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-/app/keys/reviewmesh-github-app.2026-11-29.private-key.pem}
       LOG_LEVEL: INFO
     volumes:
       - ../keys:/app/keys:ro
-    ports:
-      - "8011:8011"
 
   # ----------------------------------------------------------
   # Prometheus & Grafana (Local Observability)
@@ -246,7 +243,7 @@ services:
       - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
 
   grafana:
     image: grafana/grafana:11.3.1
@@ -254,8 +251,8 @@ services:
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -264,10 +261,10 @@ services:
     depends_on:
       - prometheus
     ports:
-      - "3002:3000"
+      - "127.0.0.1:3002:3000"
 
 volumes:
-  postgres_data:
+  mysql_data:
   redis_data:
   sandbox_data:
   prometheus_data:

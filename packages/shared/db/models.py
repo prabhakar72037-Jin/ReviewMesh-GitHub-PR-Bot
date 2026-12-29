@@ -11,21 +11,20 @@ Conventions
   boundaries (findings, review_runs, agent_tasks, checkpoints, etc.).
 * Integer auto-increment PKs are used for tables that are only ever accessed
   locally (installations, repositories).
-* All timestamps are ``TIMESTAMP WITH TIME ZONE`` (timezone=True) and default
-  to ``func.now()`` in UTC.
-* JSONB columns (PostgreSQL-specific) are used where the spec says "JSONB".
+* Timestamps are stored in UTC.
+* Structured values are stored in JSON columns.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
-    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -34,16 +33,33 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    func,
+    Uuid,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
 from .base import Base
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """Preserve timezone-aware API values in MySQL's timezone-naive DATETIME."""
+
+    impl = DATETIME(fsp=6)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None and value.tzinfo is not None:
+            return value.astimezone(UTC).replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect):
+        return value.replace(tzinfo=UTC) if value is not None else None
 
 
 def _uuid_pk() -> uuid.UUID:
@@ -87,9 +103,9 @@ class Installation(Base):
         comment="Lifecycle status: active | suspended | deleted.",
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        server_default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP(6)"),
         comment="Row insertion timestamp (UTC).",
     )
 
@@ -154,14 +170,14 @@ class Repository(Base):
         comment="Maximum USD spend per calendar day across all runs.",
     )
     config_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
+        JSON,
         nullable=True,
         comment="Snapshot of .reviewmesh.yml at last run (parsed JSON).",
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        server_default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP(6)"),
         comment="Row insertion timestamp (UTC).",
     )
 
@@ -217,9 +233,9 @@ class WebhookDelivery(Base):
         comment="X-GitHub-Event header value, e.g. 'pull_request'.",
     )
     received_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        server_default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP(6)"),
         comment="Timestamp when the webhook was received by the Gateway (UTC).",
     )
     processing_status: Mapped[str] = mapped_column(
@@ -254,6 +270,14 @@ class WebhookDelivery(Base):
 # ===========================================================================
 
 
+class WebhookOutbox(Base):
+    """Committed webhook jobs awaiting Redis publication."""
+
+    __tablename__ = "webhook_outbox"
+    delivery_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    fields: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False)
+
+
 class ReviewRun(Base):
     """
     A single end-to-end review run triggered for a pull request.
@@ -264,7 +288,7 @@ class ReviewRun(Base):
     __tablename__ = "review_runs"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         primary_key=True,
         default=_uuid_pk,
         comment="Stable UUID PK — shared across service boundaries.",
@@ -302,15 +326,20 @@ class ReviewRun(Base):
         comment="OpenTelemetry trace ID for distributed tracing correlation.",
     )
     started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=True,
         comment="Timestamp when the run transitioned to 'running' (UTC).",
     )
     ended_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=True,
         comment="Timestamp when the run reached a terminal state (UTC).",
     )
+    reserved_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reserved_usd: Mapped[float] = mapped_column(
+        Numeric(12, 6), nullable=False, default=0
+    )
+
     total_tokens: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -384,13 +413,13 @@ class AgentTask(Base):
     __tablename__ = "agent_tasks"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         primary_key=True,
         default=_uuid_pk,
         comment="Stable UUID PK.",
     )
     review_run_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         ForeignKey("review_runs.id", ondelete="CASCADE"),
         nullable=False,
         comment="FK → review_runs.id.",
@@ -455,7 +484,7 @@ class Finding(Base):
     """
     A single code-review finding produced by an agent task.
 
-    ``evidence`` is a free-form JSONB blob so agents can include arbitrary
+    ``evidence`` is a free-form JSON blob so agents can include arbitrary
     structured context (AST nodes, related snippets, etc.) without schema
     migrations.
     """
@@ -463,13 +492,13 @@ class Finding(Base):
     __tablename__ = "findings"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         primary_key=True,
         default=_uuid_pk,
         comment="Stable UUID PK — also used as the finding_id in Pydantic schemas.",
     )
     review_run_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         ForeignKey("review_runs.id", ondelete="CASCADE"),
         nullable=False,
         comment="FK → review_runs.id.",
@@ -520,7 +549,7 @@ class Finding(Base):
         comment="Full markdown explanation.",
     )
     evidence: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
+        JSON,
         nullable=False,
         default=dict,
         comment="Arbitrary structured evidence blob.",
@@ -558,7 +587,7 @@ class Finding(Base):
         Index("ix_findings_severity", "severity"),
         Index("ix_findings_state", "state"),
         Index("ix_findings_agent_name", "agent_name"),
-        Index("ix_findings_file_path", "file_path"),
+        Index("ix_findings_file_path", "file_path", mysql_length=191),
     )
 
     def __repr__(self) -> str:  # pragma: no cover
@@ -584,13 +613,13 @@ class PostedComment(Base):
     __tablename__ = "posted_comments"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         primary_key=True,
         default=_uuid_pk,
         comment="Internal UUID PK.",
     )
     finding_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         ForeignKey("findings.id", ondelete="CASCADE"),
         nullable=False,
         comment="FK → findings.id.",
@@ -601,9 +630,9 @@ class PostedComment(Base):
         comment="GitHub's internal comment ID returned by the REST API.",
     )
     posted_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        server_default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP(6)"),
         comment="Timestamp when the comment was successfully posted (UTC).",
     )
 
@@ -642,13 +671,13 @@ class Feedback(Base):
     __tablename__ = "feedback"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         primary_key=True,
         default=_uuid_pk,
         comment="Internal UUID PK.",
     )
     finding_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         ForeignKey("findings.id", ondelete="CASCADE"),
         nullable=False,
         comment="FK → findings.id.",
@@ -674,9 +703,9 @@ class Feedback(Base):
         comment="GitHub login of the user who left the feedback.",
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        server_default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP(6)"),
         comment="Timestamp when the feedback event was received (UTC).",
     )
 
@@ -712,13 +741,13 @@ class ToolCallLog(Base):
     __tablename__ = "tool_call_logs"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         primary_key=True,
         default=_uuid_pk,
         comment="Internal UUID PK.",
     )
     review_run_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         ForeignKey("review_runs.id", ondelete="CASCADE"),
         nullable=False,
         comment="FK → review_runs.id.",
@@ -749,9 +778,9 @@ class ToolCallLog(Base):
         comment="Tool call round-trip latency in milliseconds.",
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        server_default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP(6)"),
         comment="Timestamp when the tool call was initiated (UTC).",
     )
 
@@ -788,16 +817,16 @@ class Checkpoint(Base):
     ReviewRun may have multiple checkpoints at different ``stage`` values.
     """
 
-    __tablename__ = "checkpoints"
+    __tablename__ = "review_checkpoints"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         primary_key=True,
         default=_uuid_pk,
         comment="Internal UUID PK.",
     )
     review_run_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid(as_uuid=True),
         ForeignKey("review_runs.id", ondelete="CASCADE"),
         nullable=False,
         comment="FK → review_runs.id.",
@@ -808,14 +837,14 @@ class Checkpoint(Base):
         comment="Named graph stage at which the checkpoint was saved.",
     )
     serialized_state: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
+        JSON,
         nullable=False,
-        comment="Full serialised LangGraph state as a JSONB blob.",
+        comment="Full serialised LangGraph state as a JSON blob.",
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        server_default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP(6)"),
         comment="Timestamp when this checkpoint was written (UTC).",
     )
 

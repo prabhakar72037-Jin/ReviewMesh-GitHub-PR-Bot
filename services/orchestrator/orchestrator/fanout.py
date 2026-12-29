@@ -73,7 +73,7 @@ async def persist_agent_task(
     cost_usd: float,
     error: str | None,
 ) -> None:
-    """Persist a single ``AgentTask`` row to PostgreSQL."""
+    """Persist a single ``AgentTask`` row to MySQL."""
     row = AgentTask(
         id=task_id,
         review_run_id=review_run_id,
@@ -201,7 +201,14 @@ async def execute_fan_out(
             code_chunks=code_chunks,
             context_references=context_refs,
             token_budget=int(
-                budget.get("token_budget", settings.planner_total_token_budget)
+                min(
+                    budget.get("token_budget", settings.planner_total_token_budget),
+                    max(1, settings.run_max_tokens // len(planned_agents)),
+                )
+            ),
+            dollar_budget=min(
+                float(budget.get("dollar_budget", settings.run_max_cost_usd)),
+                settings.run_max_cost_usd / len(planned_agents),
             ),
             tool_budget=int(budget.get("step_budget", DEFAULT_TOOL_BUDGET)),
             timeout_seconds=max(1, int(timeout_seconds)),

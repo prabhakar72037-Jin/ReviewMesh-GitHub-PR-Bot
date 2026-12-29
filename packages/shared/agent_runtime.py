@@ -453,6 +453,8 @@ async def optional_llm_analyze(
     system_prompt: str,
     user_prompt: str,
     max_tokens: int = 2048,
+    token_budget: int = 32000,
+    dollar_budget: float = 0.5,
 ) -> tuple[list[Finding], int, float] | None:
     """
     Invoke an OpenAI-compatible chat completions endpoint if ``LLM_API_KEY`` or
@@ -475,8 +477,30 @@ async def optional_llm_analyze(
         {"role": "user", "content": user_prompt},
     ]
 
+    rates = {
+        "command-a-03-2025": (2.5, 10.0),
+        "command-r7b-12-2024": (0.0375, 0.15),
+        "gpt-4o-mini": (0.15, 0.60),
+    }
+    default_input, default_output = rates.get(model, (0, 0))
+    input_rate = float(os.getenv("LLM_INPUT_USD_PER_MILLION") or default_input)
+    output_rate = float(os.getenv("LLM_OUTPUT_USD_PER_MILLION") or default_output)
+    if not (0 < input_rate < float("inf") and 0 < output_rate < float("inf")):
+        logger.warning("Missing model pricing; using deterministic review", model=model)
+        return None
+    cost_usd = 0.0
     total_tokens = 0
     for attempt in range(2):
+        # UTF-8 byte length plus chat framing conservatively bounds prompt tokens.
+        prompt_bound = 128 + sum(len(m["content"].encode()) for m in messages)
+        remaining_usd = dollar_budget - cost_usd - prompt_bound * input_rate / 1e6
+        completion_limit = min(
+            max_tokens,
+            token_budget - total_tokens - prompt_bound,
+            int(remaining_usd * 1e6 / output_rate),
+        )
+        if completion_limit < 1:
+            return [], total_tokens, cost_usd
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(
@@ -486,13 +510,21 @@ async def optional_llm_analyze(
                         "model": model,
                         "messages": messages,
                         "temperature": 0.0,
-                        "max_tokens": max_tokens,
+                        "max_tokens": completion_limit,
                     },
                 )
             resp.raise_for_status()
             data = resp.json()
             usage = data.get("usage") or {}
-            total_tokens += int(usage.get("total_tokens") or 0)
+            tokens = int(usage.get("total_tokens") or (prompt_bound + completion_limit))
+            total_tokens += tokens
+            if "prompt_tokens" in usage and "completion_tokens" in usage:
+                cost_usd += (
+                    usage["prompt_tokens"] * input_rate
+                    + usage["completion_tokens"] * output_rate
+                ) / 1e6
+            else:
+                cost_usd += tokens * max(input_rate, output_rate) / 1e6
             raw_content = str(
                 ((data.get("choices") or [{}])[0].get("message") or {}).get("content")
                 or ""
@@ -507,7 +539,7 @@ async def optional_llm_analyze(
                 if isinstance(item, dict):
                     normalized = _normalize_llm_finding(item, agent)
                     findings.append(Finding.model_validate(normalized))
-            cost_usd = round(total_tokens * 0.000001, 6)
+            cost_usd = round(cost_usd, 6)
             return findings, total_tokens, cost_usd
         except (json.JSONDecodeError, ValidationError, ValueError) as exc:
             if attempt == 0:
@@ -524,10 +556,17 @@ async def optional_llm_analyze(
             logger.warning(
                 "LLM output invalid after retry; falling back", error=str(exc)
             )
-            return None
+            return [], total_tokens, cost_usd
         except Exception as exc:
-            logger.warning("LLM call failed; falling back", error=str(exc))
-            return None
+            logger.warning(
+                "LLM call failed; reserving ambiguous usage", error=type(exc).__name__
+            )
+            return (
+                [],
+                total_tokens + prompt_bound + completion_limit,
+                cost_usd
+                + (prompt_bound * input_rate + completion_limit * output_rate) / 1e6,
+            )
 
     return None
 

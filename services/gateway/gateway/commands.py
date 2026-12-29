@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+from shared.github_client import GitHubAppClient
 from shared.logging import get_logger
 
 logger = get_logger(__name__)
@@ -82,6 +83,7 @@ class GitHubCollaboratorPermissionChecker:
     ) -> None:
         self._api_base_url = api_base_url.rstrip("/")
         self._token = token
+        self._github = GitHubAppClient()
 
     async def has_write_or_admin(
         self,
@@ -90,16 +92,21 @@ class GitHubCollaboratorPermissionChecker:
         username: str,
         installation_id: int | None,
     ) -> bool:
-        if not self._token or not repo_full_name or not username:
+        if not repo_full_name or not username:
             return False
 
         url = (
             f"{self._api_base_url}/repos/{repo_full_name}"
             f"/collaborators/{username}/permission"
         )
+        token = self._token or await self._github.get_access_token(
+            repo=repo_full_name, installation_id=installation_id
+        )
+        if not token:
+            return False
         headers = {
             "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {self._token}",
+            "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28",
         }
         try:

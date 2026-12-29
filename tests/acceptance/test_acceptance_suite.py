@@ -47,7 +47,7 @@ def _sign(body: bytes) -> str:
 def _gw_settings() -> GatewaySettings:
     return GatewaySettings(
         github_webhook_secret=TEST_SECRET,
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         json_logs=False,
     )
@@ -55,7 +55,7 @@ def _gw_settings() -> GatewaySettings:
 
 def _orch_settings(**overrides) -> OrchestratorSettings:
     return OrchestratorSettings(
-        database_url="postgresql+psycopg://reviewmesh:reviewmesh@localhost:5432/reviewmesh",
+        database_url="mysql+aiomysql://reviewmesh:reviewmesh@localhost:3306/reviewmesh",
         redis_url="redis://localhost:6379/0",
         json_logs=False,
         **overrides,
@@ -383,6 +383,7 @@ async def test_acc_09_budgets_halt_run_and_pause_repo() -> None:
 # Scenario 10: Kill orchestrator mid-fan-out -> resumes without duplicates
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_workflow")
 async def test_acc_10_kill_orchestrator_mid_fanout_resumes_cleanly() -> None:
     saver = MemorySaver()
     run_id = uuid4()
@@ -499,6 +500,7 @@ async def test_acc_11_blocked_llm_and_malformed_json_graceful_degradation() -> N
 # Scenario 12: Analyzer deadline exceeded -> Job activeDeadlineSeconds=60 & notice
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_lock")
 async def test_acc_12_analyzer_deadline_timeout_and_dlq() -> None:
     manifest = build_k8s_job_manifest(
         job_name="job-deadline",

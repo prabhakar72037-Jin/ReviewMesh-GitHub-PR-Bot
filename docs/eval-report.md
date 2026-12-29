@@ -1,5 +1,8 @@
 # ReviewMesh Evaluation Report
 
+Historical record from before the MySQL migration. Database commands and results below describe the original deployment.
+
+
 **Source Data**: [eval_report.json](../eval/results/eval_report.json) | [eval_summary.md](../eval/results/eval_summary.md) | [failure_drills_log.md](../eval/results/failure_drills_log.md)
 
 ## 1. Dataset Composition

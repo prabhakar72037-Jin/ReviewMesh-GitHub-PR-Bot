@@ -68,9 +68,9 @@ _REDACT_PATTERNS: list[re.Pattern[str]] = [
     ),
     # Generic Authorization header value  (Authorization: <anything>)
     re.compile(r"(?i)(Authorization:\s*)(\S+(?:\s+\S+)*)", re.IGNORECASE),
-    # Postgres DSN with credentials  postgresql://user:pass@host/db
+    # MySQL DSN with credentials  mysql://user:pass@host/db
     re.compile(
-        r"postgresql(?:\+\w+)?://[^:]+:[^@]+@",
+        r"mysql(?:\+\w+)?://[^:]+:[^@]+@",
         re.IGNORECASE,
     ),
 ]
@@ -84,9 +84,9 @@ def _redact_string(value: str) -> str:
         # For the Authorization header pattern we keep the key name but redact the value.
         if "Authorization" in pattern.pattern:
             value = pattern.sub(r"\1" + _PLACEHOLDER, value)
-        # For postgres DSN, replace credentials but keep the rest of the URL.
-        elif "postgresql" in pattern.pattern:
-            value = pattern.sub("postgresql://[REDACTED]:[REDACTED]@", value)
+        # For mysql DSN, replace credentials but keep the rest of the URL.
+        elif "mysql" in pattern.pattern:
+            value = pattern.sub("mysql://[REDACTED]:[REDACTED]@", value)
         else:
             value = pattern.sub(_PLACEHOLDER, value)
     return value
